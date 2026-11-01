@@ -10,6 +10,7 @@ import {
   useReorderQuestQueue,
   useStopQuest,
 } from "../../../shared/hooks/useQuests";
+import { useRefresh, useRefreshOnMount } from "../../../shared/hooks/useRefresh";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { QuestRow } from "../../quests/components/QuestRow";
 import { QueueRow } from "./QueueRow";
@@ -19,7 +20,9 @@ const NO_QUESTS: QuestGame[] = [];
 const noop = () => undefined;
 
 export function RunningPage() {
-  const { data, isLoading, isFetching, refetch } = useQuests();
+  const { data, isLoading, refetch } = useQuests();
+  const { busy: refreshing, refresh } = useRefresh(refetch);
+  useRefreshOnMount(refresh);
   const stopQuest = useStopQuest();
   const clearQueue = useClearQuestQueue();
   const reorder = useReorderQuestQueue();
@@ -111,9 +114,9 @@ export function RunningPage() {
             <Button
               size="sm"
               variant="ghost"
-              busy={isFetching && !isLoading}
+              busy={refreshing}
               icon={<RefreshIcon size={13} />}
-              onClick={() => void refetch()}
+              onClick={() => void refresh()}
             >
               Refresh
             </Button>

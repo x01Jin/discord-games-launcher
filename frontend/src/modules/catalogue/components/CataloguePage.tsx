@@ -4,11 +4,11 @@ import { SearchField } from "../../../shared/components/SearchField";
 import {
   Button,
   EmptyState,
-  IconButton,
   Skeleton,
 } from "../../../shared/components/primitives";
 import { CatalogueIcon, PlusIcon, RefreshIcon } from "../../../shared/components/icons";
 import { useDebouncedValue } from "../../../shared/hooks/useDebouncedValue";
+import { useRefresh, useRefreshOnMount } from "../../../shared/hooks/useRefresh";
 import { useVirtualRows } from "../../../shared/hooks/useVirtualRows";
 import { formatCount } from "../../../shared/lib/format";
 import { useUiStore } from "../../../shared/store/ui-store";
@@ -33,6 +33,8 @@ export function CataloguePage() {
   const query = useCatalogueGames(debounced);
   const addGames = useAddGames();
   const syncCatalogue = useSyncCatalogue();
+  const { busy: refreshing, refresh } = useRefresh(query.refetch);
+  useRefreshOnMount(refresh);
 
   const games = useMemo(() => flattenedGames(query.data), [query.data]);
   const total = query.data?.pages[0]?.total ?? 0;
@@ -82,7 +84,11 @@ export function CataloguePage() {
           title="The catalogue did not load"
           description={backendError ?? "The backend did not answer. Try again."}
           action={
-            <Button icon={<RefreshIcon size={13} />} onClick={() => void query.refetch()}>
+            <Button
+              icon={<RefreshIcon size={13} />}
+              busy={refreshing}
+              onClick={() => void refresh()}
+            >
               Try again
             </Button>
           }
@@ -159,9 +165,15 @@ export function CataloguePage() {
             : formatCount(total) + " games"
         }
         actions={
-          <IconButton label="Reload catalogue" onClick={() => void query.refetch()}>
-            <RefreshIcon size={15} />
-          </IconButton>
+          <Button
+            size="sm"
+            variant="ghost"
+            busy={refreshing}
+            icon={<RefreshIcon size={13} />}
+            onClick={() => void refresh()}
+          >
+            Refresh
+          </Button>
         }
       />
 

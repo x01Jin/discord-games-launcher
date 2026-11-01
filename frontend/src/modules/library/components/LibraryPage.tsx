@@ -23,11 +23,14 @@ import {
   WrenchIcon,
 } from "../../../shared/components/icons";
 import { formatCount } from "../../../shared/lib/format";
+import { useRefresh, useRefreshOnMount } from "../../../shared/hooks/useRefresh";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { LibraryRow } from "./LibraryRow";
 
 export function LibraryPage() {
-  const { data, isLoading, isError, refetch, isFetching } = useLibraryGames();
+  const { data, isLoading, isError, refetch } = useLibraryGames();
+  const { busy: refreshing, refresh } = useRefresh(refetch);
+  useRefreshOnMount(refresh);
   const toggle = useToggleGame();
   const stopAll = useStopAll();
   const remove = useRemoveGame();
@@ -145,9 +148,9 @@ export function LibraryPage() {
             <Button
               size="sm"
               variant="ghost"
-              busy={isFetching && !isLoading}
+              busy={refreshing}
               icon={<RefreshIcon size={13} />}
-              onClick={() => void refetch()}
+              onClick={() => void refresh()}
             >
               Refresh
             </Button>

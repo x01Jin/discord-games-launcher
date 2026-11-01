@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { REFRESH_INTERVAL_MS } from "../../../shared/hooks/useQuests";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { libraryService } from "../services/library-service";
 
@@ -13,6 +14,8 @@ export function useLibraryGames() {
   return useQuery({
     queryKey: ["library"],
     queryFn: () => libraryService.getLibrary(),
+    refetchInterval: REFRESH_INTERVAL_MS,
+    staleTime: 1_000,
   });
 }
 

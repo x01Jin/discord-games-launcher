@@ -5,7 +5,7 @@ export function useStats() {
   return useQuery({
     queryKey: ["stats"],
     queryFn: () => bridge.get_stats(),
-    refetchInterval: 20_000,
+    refetchInterval: 5_000,
     staleTime: 5_000,
   });
 }

@@ -9,6 +9,7 @@ import {
   type CatalogueGame,
   type ListGamesResult,
 } from "../../../shared/api-client";
+import { REFRESH_INTERVAL_MS } from "../../../shared/hooks/useQuests";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { catalogueService, PAGE_SIZE } from "../services/catalogue-service";
 
@@ -37,6 +38,10 @@ export function useCatalogueGames(query: string) {
       const result: ListGamesResult = await catalogueService.list(pageParam);
       return { games: result.games, total: result.total, error: result.error };
     },
+    // A refetch replays every loaded page, so deep scroll positions poll
+    // slower than the first page does.
+    refetchInterval: (query) =>
+      (query.state.data?.pages.length ?? 1) > 2 ? 20_000 : REFRESH_INTERVAL_MS,
     getNextPageParam: (lastPage, allPages) => {
       if (trimmed) return undefined;
       const loaded = allPages.reduce((count, page) => count + page.games.length, 0);
@@ -44,7 +49,7 @@ export function useCatalogueGames(query: string) {
       if (lastPage.games.length === 0) return undefined;
       return loaded < lastPage.total ? loaded : undefined;
     },
-    staleTime: 30_000,
+    staleTime: 1_000,
   });
 }
 

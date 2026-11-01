@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef } from "react";
 import { bridge } from "../api-client";
 import type {
   DiscordStatus,
@@ -8,18 +9,33 @@ import type {
 } from "../api-client";
 import { useUiStore } from "../store/ui-store";
 
+export const REFRESH_INTERVAL_MS = 3_000;
+
 export function useQuests() {
-  return useQuery({
+  // The backend caches a quest read for 20 seconds because every miss opens a
+  // CDP connection to Discord. Polling rides that cache; an explicit refresh
+  // (button or page entry) asks for a fresh read instead.
+  const forceNext = useRef(false);
+
+  const query = useQuery({
     queryKey: ["quests"],
-    queryFn: () => bridge.get_quests(),
-    refetchInterval: (query) => {
-      const data = query.state.data as QuestsResult | undefined;
-      if (!data?.connected) return 4_000;
-      return (data.quests?.length ?? 0) > 0 ? 60_000 : 5_000;
+    queryFn: () => {
+      const force = forceNext.current;
+      forceNext.current = false;
+      return bridge.get_quests(force);
     },
-    staleTime: 3_000,
+    refetchInterval: REFRESH_INTERVAL_MS,
+    staleTime: 1_000,
     retry: 0,
   });
+
+  const { refetch: refetchFromCache } = query;
+  const refetch = useCallback(() => {
+    forceNext.current = true;
+    return refetchFromCache();
+  }, [refetchFromCache]);
+
+  return { ...query, refetch };
 }
 
 export function useQuestStatus(): DiscordStatus | undefined {

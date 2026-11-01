@@ -9,6 +9,7 @@ export {
   useStartQuest,
   useStopQuest,
 } from "./useQuests";
+export { useRefresh, useRefreshOnMount } from "./useRefresh";
 export { useStats } from "./useStats";
 export { useAppInfo, useUpdateStatus } from "./useUpdates";
 export { useVirtualRows } from "./useVirtualRows";

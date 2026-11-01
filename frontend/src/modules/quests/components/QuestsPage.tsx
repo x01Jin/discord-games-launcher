@@ -27,6 +27,7 @@ import {
   useStartQuestQueue,
   useStopQuest,
 } from "../../../shared/hooks/useQuests";
+import { useRefresh, useRefreshOnMount } from "../../../shared/hooks/useRefresh";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { NO_QUESTS, isQueuable, matchesReward, sortQuests } from "../lib/filters";
 import type { KindFilter, RewardFilter, Sort } from "../lib/filters";
@@ -36,7 +37,9 @@ import { QuestRow } from "./QuestRow";
 import { QuestToolbar } from "./QuestToolbar";
 
 export function QuestsPage() {
-  const { data, isLoading, isFetching, isError, refetch } = useQuests();
+  const { data, isLoading, isError, refetch } = useQuests();
+  const { busy: refreshing, refresh } = useRefresh(refetch);
+  useRefreshOnMount(refresh);
   const connect = useConnectDiscord();
   const startDiscord = useStartDiscord();
   const { data: silent } = useSilentMode();
@@ -140,9 +143,9 @@ export function QuestsPage() {
             <Button
               size="sm"
               variant="ghost"
-              busy={isFetching && !isLoading}
+              busy={refreshing}
               icon={<RefreshIcon size={13} />}
-              onClick={() => void refetch()}
+              onClick={() => void refresh()}
             >
               Refresh
             </Button>
