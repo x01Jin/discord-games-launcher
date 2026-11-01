@@ -4,7 +4,11 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import type { CatalogueGame, ListGamesResult } from "../../../shared/api-client";
+import {
+  bridge,
+  type CatalogueGame,
+  type ListGamesResult,
+} from "../../../shared/api-client";
 import { useUiStore } from "../../../shared/store/ui-store";
 import { catalogueService, PAGE_SIZE } from "../services/catalogue-service";
 
@@ -52,6 +56,21 @@ export function flattenedGames(
 }
 
 export { PAGE_SIZE };
+
+export function useSyncCatalogue() {
+  const queryClient = useQueryClient();
+  const pushToast = useUiStore((state) => state.pushToast);
+
+  return useMutation({
+    mutationFn: () => bridge.sync_catalogue(),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+      void queryClient.invalidateQueries({ queryKey: ["stats"] });
+      pushToast(result.message, result.synced ? "success" : "info");
+    },
+    onError: () => pushToast("Could not sync the catalogue.", "error"),
+  });
+}
 
 export function useAddGames() {
   const queryClient = useQueryClient();

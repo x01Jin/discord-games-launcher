@@ -37,10 +37,13 @@ class PlayMixin:
     ) -> tuple[bool, str]:
         quest_id = str(quest.get("id"))
         name = str(quest.get("name") or "")
+        game_name = str(
+            quest.get("activity_name") or quest.get("game_name") or name
+        )
         task_key = str(quest.get("task_key") or "")
         executable = str(
             quest.get("process_name")
-            or derive_executable_name(name or quest.get("game_name") or "")
+            or derive_executable_name(game_name)
         )
         target = int(quest.get("target_seconds") or 0)
         now = time.monotonic()
@@ -52,7 +55,7 @@ class PlayMixin:
             return False, f"Discord would not credit that quest: {exc}"
         activity = False
         if self._mode() == quest_prefs.MODE_ACTIVITY:
-            activity = self._show_game(app_id, name or executable)
+            activity = self._show_game(app_id, game_name)
         with self._run_lock:
             self._playing = quest_id
             self._playing_app = app_id

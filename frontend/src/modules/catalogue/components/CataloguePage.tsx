@@ -16,6 +16,7 @@ import {
   flattenedGames,
   useAddGames,
   useCatalogueGames,
+  useSyncCatalogue,
 } from "../hooks/useCatalogue";
 import { CatalogueRow } from "./CatalogueRow";
 
@@ -31,6 +32,7 @@ export function CataloguePage() {
 
   const query = useCatalogueGames(debounced);
   const addGames = useAddGames();
+  const syncCatalogue = useSyncCatalogue();
 
   const games = useMemo(() => flattenedGames(query.data), [query.data]);
   const total = query.data?.pages[0]?.total ?? 0;
@@ -101,8 +103,12 @@ export function CataloguePage() {
             filtered ? (
               <Button onClick={() => setSearch("")}>Clear search</Button>
             ) : (
-              <Button icon={<RefreshIcon size={13} />} onClick={() => void query.refetch()}>
-                Reload
+              <Button
+                icon={<RefreshIcon size={13} />}
+                busy={syncCatalogue.isPending}
+                onClick={() => syncCatalogue.mutate()}
+              >
+                Sync catalogue
               </Button>
             )
           }

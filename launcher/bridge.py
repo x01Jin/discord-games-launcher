@@ -364,6 +364,7 @@ class Bridge:
             return {"ok": False, "message": "Quest support is unavailable in this build."}
         if not isinstance(quest_id, str) or not quest_id.strip():
             return {"ok": False, "message": "Invalid quest id"}
+        _focus_discord()
         try:
             ok, message, needs_user_action = self.quest_service.claim_reward(
                 quest_id.strip()

@@ -380,6 +380,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
     ) -> dict[str, Any]:
         app_id = _application_id(quest.get("applicationId"))
         game_name = str(quest.get("gameName") or "Unknown game")
+        activity_name = str(getattr(game, "name", "") or game_name)
         kind = str(quest.get("kind") or "play")
         playable = kind == "play"
         watchable = kind in ("watch", "watch_mobile")
@@ -447,6 +448,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             "id": str(quest.get("id") or ""),
             "name": str(quest.get("name") or game_name),
             "game_name": game_name,
+            "activity_name": activity_name,
             "publisher": quest.get("publisher"),
             "kind": kind,
             "task_key": quest.get("taskKey"),
@@ -565,7 +567,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         if not quest.get("claimable"):
             return False, "That quest is not finished yet", False
         try:
-            self.native.claim_quest_reward(quest_id)
+            result = self.native.claim_quest_reward(quest_id)
         except QuestApiError as exc:
             if getattr(exc, "captcha", False):
                 return (
@@ -581,6 +583,15 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 "warning",
                 f"Discord refused the claim for {quest.get('name')!r}: {detail}",
             )
+            if str(code) == "10008":
+                return (
+                    False,
+                    (
+                        "Discord refused the claim with Unknown Message (10008). "
+                        "The client's Claim button gets the same refusal, so retry later."
+                    ),
+                    False,
+                )
             return (
                 False,
                 (
@@ -594,10 +605,28 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 "warning",
                 f"Could not reach Discord to claim {quest.get('name')!r}: {exc}",
             )
+            if "DevTools call in time" in str(exc):
+                return (
+                    False,
+                    (
+                        "Discord is showing a captcha. Solve it in the Discord "
+                        "window; the claim finishes there."
+                    ),
+                    False,
+                )
             return (
                 False,
                 f"Could not reach Discord ({exc}). Claim it in the Discord window.",
                 True,
+            )
+        if isinstance(result, dict) and result.get("triggered"):
+            self.invalidate()
+            self._changed()
+            self._log("info", f"Sent the claim for {quest.get('name')!r} to Discord")
+            return (
+                True,
+                "Claim sent to Discord. Solve the captcha there if one appears.",
+                False,
             )
         self._remember_claim(quest)
         self.invalidate()

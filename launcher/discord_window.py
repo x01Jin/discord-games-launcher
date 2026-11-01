@@ -59,31 +59,39 @@ def _focus_discord() -> bool:
 def claim_in_client(service, quest_id: str, message: str, emit) -> bool:
     native = getattr(service, "native", None) if service is not None else None
     pressed = False
+    _focus_discord()
     if native is not None:
-        try:
-            native.open_quest_page()
-        except (DiscordNativeError, OSError):
-            pass
         try:
             name, game_name = service.quest_labels(quest_id)
         except (DiscordNativeError, OSError, ValueError):
             name, game_name = "", ""
-        for _attempt in range(14):
+        for navigate in (False, True):
             if not name and not game_name:
                 break
-            try:
-                result = native.click_claim_reward(quest_id, name, game_name)
-            except (DiscordNativeError, OSError):
+            if navigate:
+                try:
+                    native.open_quest_page()
+                except (DiscordNativeError, OSError):
+                    pass
+            stop = False
+            for _attempt in range(10 if navigate else 4):
+                try:
+                    result = native.click_claim_reward(quest_id, name, game_name)
+                except (DiscordNativeError, OSError):
+                    stop = True
+                    break
+                if result.get("ok"):
+                    pressed = True
+                    service.invalidate()
+                    emit({"type": "quests_changed"})
+                    stop = True
+                    break
+                if result.get("reason") == "ambiguous":
+                    stop = True
+                    break
+                time.sleep(0.75)
+            if pressed or stop:
                 break
-            if result.get("ok"):
-                pressed = True
-                service.invalidate()
-                emit({"type": "quests_changed"})
-                break
-            if result.get("reason") == "ambiguous":
-                break
-            time.sleep(0.75)
-    _focus_discord()
     if pressed:
         return True
     notifier = getattr(service, "notifier", None)

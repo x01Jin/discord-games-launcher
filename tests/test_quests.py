@@ -40,6 +40,7 @@ class FakeNative:
         self.heartbeats = []
         self.claims = []
         self.claim_error = None
+        self.claim_result = None
         self.accept_error = None
         self.credited = {}
         self.heartbeat_error = None
@@ -116,7 +117,12 @@ class FakeNative:
         self.claims.append(str(quest_id))
         if self.claim_error:
             raise self.claim_error
-        return {"ok": True, "status": 200, "enrolled": True, "completed": True}
+        return self.claim_result or {
+            "ok": True,
+            "status": 200,
+            "enrolled": True,
+            "completed": True,
+        }
 
 
 def quest(
@@ -774,8 +780,9 @@ def test_activity_mode_adds_the_game_to_the_store_and_still_posts_a_heartbeat(
 
     assert ok is True
     assert message == "Showing Test Quest as playing"
-    assert native.games == [(100, "Test Quest")]
+    assert native.games == [(100, "Test Game")]
     assert service._rpc.shows == []
+    assert service._playing_name == "Test Quest"
     assert len(native.heartbeats) == 1
     assert native.heartbeats[0][:3] == ("1", "100", "testgame.exe")
     assert service._playing == "1"
@@ -794,7 +801,7 @@ def test_the_game_pipe_covers_a_client_without_the_store(
     assert ok is True
     assert message == "Showing Test Quest as playing"
     assert native.games == []
-    assert service._rpc.shows == [(100, "Test Quest")]
+    assert service._rpc.shows == [(100, "Test Game")]
 
 
 def test_a_game_the_client_did_not_take_is_named(
@@ -808,7 +815,7 @@ def test_a_game_the_client_did_not_take_is_named(
 
     assert ok is True
     assert "Discord did not take the game activity" in message
-    assert native.games == [(100, "Test Quest")]
+    assert native.games == [(100, "Test Game")]
 
 
 def test_an_activity_state_that_fails_keeps_the_message_plain(
@@ -1257,6 +1264,20 @@ def test_claim_reward_claims_through_the_client(game_manager, cached_game):
     assert native.claims == ["1"]
 
 
+def test_a_triggered_claim_returns_before_the_captcha(game_manager, cached_game):
+    native = FakeNative(payload=payload(quest(completed=True, progress=900)))
+    native.claim_result = {"ok": True, "triggered": True, "via": "action"}
+    service = make_service(game_manager, native)
+
+    ok, message, action = service.claim_reward("1")
+
+    assert ok is True
+    assert action is False
+    assert "Claim sent" in message
+    assert "captcha" in message.lower()
+    assert native.claims == ["1"]
+
+
 def test_a_captcha_comes_back_as_user_action(game_manager, cached_game):
     from launcher.discord_native import QuestApiError
 
@@ -1284,6 +1305,39 @@ def test_a_claim_discord_refuses_hands_off_to_the_client(game_manager, cached_ga
     assert action is True
     assert "Unknown Message" in message
     assert "Quests page" in message
+    assert native.claims == ["1"]
+
+
+def test_unknown_message_does_not_hand_off_to_the_client(game_manager, cached_game):
+    from launcher.discord_native import QuestApiError
+
+    native = FakeNative(payload=payload(quest(completed=True, progress=900)))
+    native.claim_error = QuestApiError("Unknown Message", captcha=False, code=10008)
+    service = make_service(game_manager, native)
+
+    ok, message, action = service.claim_reward("1")
+
+    assert ok is False
+    assert action is False
+    assert "10008" in message
+    assert "same refusal" in message
+    assert native.claims == ["1"]
+
+
+def test_a_claim_waiting_on_a_captcha_is_not_reopened(game_manager, cached_game):
+    from launcher.discord_native import DiscordNativeError
+
+    native = FakeNative(payload=payload(quest(completed=True, progress=900)))
+    native.claim_error = DiscordNativeError(
+        "Discord did not answer the DevTools call in time"
+    )
+    service = make_service(game_manager, native)
+
+    ok, message, action = service.claim_reward("1")
+
+    assert ok is False
+    assert action is False
+    assert "captcha" in message.lower()
     assert native.claims == ["1"]
 
 

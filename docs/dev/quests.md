@@ -218,6 +218,11 @@ Two ways to credit a play quest, chosen in Settings and stored as `run_mode` in
   running, so the profile shows it. Nothing launches.
 - `silent` posts the heartbeat and nothing else. The profile stays as it was.
 
+The running-game card uses the catalogue's registered application name when the
+game is cached, otherwise the quest's `gameTitle`. A quest called "ENDFIELD IS
+NOW ON STEAM" shows the card "Arknights: Endfield", as Discord does for a real
+session.
+
 Both earn the same quest time, because the time comes from the heartbeat and not
 from a process. Activity mode adds a fake running game to the client's own
 running-game store, the same route the reference userscript takes
@@ -376,28 +381,35 @@ Video progress is accumulated from the monotonic clock between posts, capped at
 time, so the video plays in Discord's sense without a player window, a quest
 page, or a focus change.
 
-`claim_quest_reward()` claims a reward the account already earned. A claim is
-not always accepted, and the app cannot work around it: Discord answers with a
-captcha challenge (`captcha_key` / `captcha_sitekey` in the error body) or its
-own bot check, and only the client's own claim button carries the challenge. On
-Discord 1.0.9265, a desktop claim for a finished mobile video quest came back
-`403 {"message":"Unknown Message","code":10008}`, while the same endpoint
-answered `260004` ("Quest does not support codes for this platform") for
-platform 1 or 2, so the path and body are accepted and the refusal is
-Discord-side.
+`claim_quest_reward()` claims a reward the account already earned. It calls the
+client's own claim action first. The module that dispatches
+`QUESTS_CLAIM_REWARD_*` exports a cached wrapper around the request; the
+renderer finds that module by the dispatch string, finds the wrapper by its
+shape, and calls it with `(questId, 0, 11)`, the same arguments the Claim
+button passes. The call is fired and returns at once. Discord shows its captcha
+modal over the current page, the user solves it there, and the action dispatches
+`claimedAt` into QuestStore when the claim lands. The bridge brings the Discord
+window forward first, because that is where the captcha opens. The claim code
+does not change the route, click a button, or wait for the captcha. The raw
+`POST /claim-reward` stays as the fallback for builds where the action cannot be
+found by shape.
 
-A claim that succeeds does not update the client's own QuestStore: the request
-goes through the client's HTTP layer, but nothing dispatches the result into the
-store. A list read right after it therefore still showed the reward as unclaimed
-and the old orb balance. The claim branch now writes `userStatus.claimedAt` on
-the cached quest, and the service keeps a short overlay
-(`CLAIM_OVERLAY_SECONDS`, 180 s) that marks the quest claimed and adds the
-reward orbs to the balance it was claimed against. The overlay entry is dropped
-as soon as the payload reports `claimedAt`, and the orb credit is dropped as
-soon as the client's balance moves away from the recorded one, so a real balance
-always wins over the estimate.
+A refusal that arrives without a captcha, such as `403 Unknown Message`
+(`code 10008`), is reported and does not open Discord: the client's own button
+gets the same refusal, so pressing it only produces the reward-error modal.
 
-A refusal therefore hands the claim to the client's own UI.
+On the raw fallback, a claim that succeeds does not update the client's own
+QuestStore: the request goes through the client's HTTP layer, but nothing
+dispatches the result into the store. A list read right after it therefore still
+showed the reward as unclaimed and the old orb balance. The claim branch writes
+`userStatus.claimedAt` on the cached quest, and the service keeps a short
+overlay (`CLAIM_OVERLAY_SECONDS`, 180 s) that marks the quest claimed and adds
+the reward orbs to the balance it was claimed against. The overlay entry is
+dropped as soon as the payload reports `claimedAt`, and the orb credit is
+dropped as soon as the client's balance moves away from the recorded one, so a
+real balance always wins over the estimate.
+
+A refusal on the raw fallback hands the claim to the client's own UI.
 `DiscordNative.open_quest_page()` switches the SPA route with
 
 ```js
@@ -418,10 +430,12 @@ whichever Claim button came first: that is the wrong-quest claim, and Discord
 answered it with its reward error. Two matches now come back as `ambiguous` and
 nothing is pressed, so the user claims from Discord's page instead.
 
-That UI click is the only path that can raise Discord's captcha. If the button
-never appears, `launcher/discord_window.py` focuses the window and a Windows
-toast states the failure, because the webview toast would be behind Discord by
-then.
+That UI click is the fallback path, and it is what raises Discord's captcha when
+the action path is unavailable. `claim_in_client()` now tries the page the user
+is already on before it walks to the Quests route, so an open Quest Home or a
+visible quest-bar Claim button is used in place. If the button never appears,
+`launcher/discord_window.py` focuses the window and a Windows toast states the
+failure, because the webview toast would be behind Discord by then.
 
 Verified on Discord 1.0.9266: the request that button sends is byte-identical to
 the app's own claim body and got the same `403`, so a claim that fails here can

@@ -226,3 +226,62 @@ CLAIM_CLICK_EXPRESSION = r"""
   });
 })()
 """
+
+CLAIM_ACTION_EXPRESSION = r"""
+(async () => {
+  const questId = String(__DCGL_QUEST_ID__ || "");
+  const fail = (error, extra) =>
+    JSON.stringify(Object.assign({ ok: false, error: String(error) }, extra || {}));
+  try {
+    const wc = window.webpackChunkdiscord_app;
+    if (!wc) return fail("Discord's module registry is not reachable", { fallback: true });
+    const req = wc.push([[Symbol()], {}, (r) => r]);
+    wc.pop();
+    const factories = (req && req.m) || {};
+
+    let moduleId = null;
+    for (const id in factories) {
+      try {
+        if (String(factories[id]).includes("QUESTS_CLAIM_REWARD_BEGIN")) {
+          moduleId = id;
+          break;
+        }
+      } catch (e) { }
+    }
+    if (!moduleId) return fail("Discord's claim action was not found", { fallback: true });
+
+    const source = String(factories[moduleId]);
+    const wrapper = source.match(/function (\w+)\(e,t,n\)\{let \w+=\w+\.get\(e\)/);
+    if (!wrapper) {
+      return fail("Discord's claim action changed shape", { fallback: true });
+    }
+    const needle = ":()=>" + wrapper[1];
+    const at = source.indexOf(needle);
+    if (at < 1) {
+      return fail("Discord's claim action is not exported", { fallback: true });
+    }
+    let start = at - 1;
+    while (start >= 0 && /[\w$]/.test(source[start])) start -= 1;
+    const key = source.slice(start + 1, at);
+    const claim = req(moduleId)[key];
+    if (typeof claim !== "function") {
+      return fail("Discord's claim action is not callable", { fallback: true });
+    }
+
+    Promise.resolve()
+      .then(() => claim(questId, 0, 11))
+      .catch((error) => {
+        console.error("[dcgl] quest claim failed", error);
+      });
+    return JSON.stringify({ ok: true, triggered: true, via: "action" });
+  } catch (error) {
+    const body = (error && error.body) || {};
+    const text = JSON.stringify(body) + " " + String((error && error.message) || error);
+    return fail((body && body.message) || (error && error.message) || error, {
+      status: (error && error.status) || null,
+      code: body.code ?? null,
+      captcha: /captcha/i.test(text),
+    });
+  }
+})()
+"""

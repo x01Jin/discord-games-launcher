@@ -29,12 +29,17 @@ from .errors import DiscordNativeError, QuestApiError
 from .renderer import (
     ACTIVITY_EXPRESSION,
     ACTIVITY_STATE_EXPRESSION,
+    CLAIM_ACTION_EXPRESSION,
     CLAIM_CLICK_EXPRESSION,
     NAVIGATE_QUESTS_EXPRESSION,
     QUEST_API_EXPRESSION,
     QUESTS_EXPRESSION,
     parse_quest_payload,
 )
+
+
+class _ClaimActionUnavailable(Exception):
+    pass
 
 
 class DiscordNative:
@@ -240,9 +245,8 @@ class DiscordNative:
         self._last_error = last_error
         raise DiscordNativeError(last_error or "Discord did not answer")
 
-    def _quest_api(self, op: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
-        expression = QUEST_API_EXPRESSION.replace("__DCGL_OP__", json.dumps(op))
-        value = self._evaluate_on_client(expression, timeout=timeout)
+    @staticmethod
+    def _quest_payload(value: Any) -> dict[str, Any]:
         if isinstance(value, str):
             try:
                 payload = json.loads(value)
@@ -254,6 +258,14 @@ class DiscordNative:
             payload = value
         else:
             raise DiscordNativeError("Discord returned an unexpected quest answer")
+        if not isinstance(payload, dict):
+            raise DiscordNativeError("Discord returned an unexpected quest answer")
+        return payload
+
+    def _quest_api(self, op: dict[str, Any], timeout: float = 20.0) -> dict[str, Any]:
+        expression = QUEST_API_EXPRESSION.replace("__DCGL_OP__", json.dumps(op))
+        value = self._evaluate_on_client(expression, timeout=timeout)
+        payload = self._quest_payload(value)
         if not payload.get("ok"):
             raise QuestApiError(
                 str(payload.get("error") or "Discord refused the quest request"),
@@ -298,7 +310,29 @@ class DiscordNative:
         )
 
     def claim_quest_reward(self, quest_id: str) -> dict[str, Any]:
-        return self._quest_api({"kind": "claim", "questId": str(quest_id)})
+        try:
+            return self._claim_via_action(quest_id)
+        except _ClaimActionUnavailable:
+            return self._quest_api({"kind": "claim", "questId": str(quest_id)})
+
+    def _claim_via_action(self, quest_id: str) -> dict[str, Any]:
+        expression = CLAIM_ACTION_EXPRESSION.replace(
+            "__DCGL_QUEST_ID__", json.dumps(str(quest_id))
+        )
+        value = self._evaluate_on_client(expression, timeout=20.0)
+        payload = self._quest_payload(value)
+        if payload.get("fallback"):
+            raise _ClaimActionUnavailable(
+                str(payload.get("error") or "Discord's claim action was not found")
+            )
+        if not payload.get("ok"):
+            raise QuestApiError(
+                str(payload.get("error") or "Discord refused the quest request"),
+                captcha=bool(payload.get("captcha")),
+                code=payload.get("code"),
+                status=payload.get("status"),
+            )
+        return payload
 
     def open_quest_page(self) -> bool:
         value = self._evaluate_on_client(NAVIGATE_QUESTS_EXPRESSION, timeout=8.0)
