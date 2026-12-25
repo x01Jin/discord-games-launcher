@@ -10,15 +10,21 @@ from platformdirs import user_data_dir
 
 PLAY_SESSION_TAIL_MIN = "play_session_tail_min"
 RUN_MODE = "run_mode"
+QUEST_METHOD = "quest_method"
 TEST_MODE = "test_mode"
 
 MODE_ACTIVITY = "activity"
 MODE_SILENT = "silent"
 RUN_MODES = (MODE_ACTIVITY, MODE_SILENT)
 
+QUEST_METHOD_HEARTBEAT = "heartbeat"
+QUEST_METHOD_DUMMY = "dummy"
+QUEST_METHODS = (QUEST_METHOD_HEARTBEAT, QUEST_METHOD_DUMMY)
+
 DEFAULTS: dict[str, Any] = {
     PLAY_SESSION_TAIL_MIN: 2,
     RUN_MODE: MODE_ACTIVITY,
+    QUEST_METHOD: QUEST_METHOD_HEARTBEAT,
     TEST_MODE: False,
 }
 
@@ -51,6 +57,10 @@ def _clean(values: Any, base: dict[str, Any]) -> dict[str, Any]:
     mode = values.get(RUN_MODE, result[RUN_MODE])
     if isinstance(mode, str) and mode.strip().lower() in RUN_MODES:
         result[RUN_MODE] = mode.strip().lower()
+
+    method = values.get(QUEST_METHOD, result[QUEST_METHOD])
+    if isinstance(method, str) and method.strip().lower() in QUEST_METHODS:
+        result[QUEST_METHOD] = method.strip().lower()
 
     test_mode = values.get(TEST_MODE, result[TEST_MODE])
     if isinstance(test_mode, bool):
@@ -87,6 +97,10 @@ __all__ = [
     "MODE_ACTIVITY",
     "MODE_SILENT",
     "PLAY_SESSION_TAIL_MIN",
+    "QUEST_METHOD",
+    "QUEST_METHODS",
+    "QUEST_METHOD_DUMMY",
+    "QUEST_METHOD_HEARTBEAT",
     "RUN_MODE",
     "RUN_MODES",
     "TEST_MODE",

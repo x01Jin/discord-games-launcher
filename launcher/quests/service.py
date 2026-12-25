@@ -14,7 +14,10 @@ from launcher.rpc_activity import DiscordRpcActivity
 from .model import (
     CACHE_TTL_SECONDS,
     CLAIM_OVERLAY_SECONDS,
+    DEFAULT_MANUAL_TARGET_MINUTES,
     EMPTY_CACHE_TTL_SECONDS,
+    MANUAL_QUEST_PREFIX,
+    MAX_MANUAL_TARGET_MINUTES,
     PLAY_BEAT_SECONDS,
     PROGRESS_PUSH_SECONDS,
     _application_id,
@@ -74,6 +77,10 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         self._playing_target = 0
         self._playing_task = ""
         self._playing_at = 0.0
+        self._playing_via = quest_prefs.QUEST_METHOD_HEARTBEAT
+        self._playing_manual = False
+        self._playing_start_progress = 0
+        self._manual_quests: dict[str, dict[str, Any]] = {}
         self._beats = 0
         self._idle_beats = 0
         self._last_credited: int | None = None
@@ -159,10 +166,24 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 "at": time.monotonic(),
             }
 
+    def _suspended_until(self) -> str | None:
+        with self._lock:
+            payload = self._payload
+        if not isinstance(payload, dict):
+            return None
+        value = payload.get("suspendedUntil")
+        return str(value) if value else None
+
+    def _is_suspended(self) -> bool:
+        return self._suspended_until() is not None
+
     def _live_values(self, now: float) -> dict[str, float]:
         with self._run_lock:
             playing = self._playing
             watching = self._watching
+            playing_via = self._playing_via
+            playing_manual = self._playing_manual
+            playing_at = self._playing_at
             entries = {
                 quest_id: dict(entry)
                 for quest_id, entry in self._live.items()
@@ -172,8 +193,11 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         for quest_id, entry in entries.items():
             credited = float(entry.get("credited") or 0.0)
             if quest_id == playing:
-                since = max(0.0, now - float(entry.get("at") or now))
-                credited += min(since, PLAY_BEAT_SECONDS)
+                if playing_manual:
+                    credited = max(credited, max(0.0, now - playing_at))
+                elif playing_via == quest_prefs.QUEST_METHOD_HEARTBEAT:
+                    since = max(0.0, now - float(entry.get("at") or now))
+                    credited += min(since, PLAY_BEAT_SECONDS)
             target = float(entry.get("target") or 0.0)
             if target > 0:
                 credited = min(credited, target)
@@ -267,30 +291,79 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 bonus = 0
         return balance + bonus
 
+    def _manual_entries(
+        self,
+        library_ids: set[int],
+        queued_set: set[str],
+        playing: str | None,
+        live: dict[str, float],
+    ) -> list[dict[str, Any]]:
+        with self._run_lock:
+            items = [dict(item) for item in self._manual_quests.values()]
+        entries: list[dict[str, Any]] = []
+        for item in items:
+            quest_id = str(item.get("id") or "")
+            app_id = _application_id(item.get("application_id"))
+            is_active = quest_id == playing
+            is_queued = quest_id in queued_set
+            if not is_active and not is_queued:
+                continue
+            credited = int(live.get(quest_id, item.get("progress_seconds") or 0))
+            target = int(item.get("target_seconds") or 0)
+            progress = round(min(1.0, credited / target), 4) if target > 0 else 0.0
+            entry = dict(item)
+            entry["in_library"] = app_id is not None and app_id in library_ids
+            entry["is_running"] = bool(
+                app_id is not None
+                and self._safe(lambda gid=app_id: self.manager.process_mgr.is_running(gid), False)
+            )
+            entry["queued"] = is_queued
+            entry["state"] = "running" if is_active else "ready"
+            entry["action"] = "stop" if is_active else "run"
+            entry["progress_seconds"] = credited
+            entry["progress"] = progress
+            entry["run_via"] = quest_prefs.QUEST_METHOD_DUMMY
+            entries.append(entry)
+        return entries
+
+    def _unconnected_listing(
+        self, status: dict[str, Any], error: str | None
+    ) -> dict[str, Any]:
+        library_ids = self._safe(lambda: self.manager.db.get_library_ids(), set())
+        with self._run_lock:
+            queued = list(self._queue)
+            playing = self._playing
+            watching = self._watching
+        queued_set = set(queued)
+        live = self._live_values(time.monotonic())
+        manual = self._manual_entries(library_ids, queued_set, playing, live)
+        return {
+            "connected": False,
+            "effective_method": quest_prefs.QUEST_METHOD_DUMMY,
+            "quests": manual,
+            "status": status,
+            "error": error,
+            "fetched_at": None,
+            "prefs": self.prefs(),
+            "queue": {
+                "ids": queued,
+                "active": playing or watching,
+                "watching": watching,
+            },
+        }
+
     def list_quests(self, force: bool = False) -> dict[str, Any]:
         status = self.native.status()
-        if not status.get("running"):
+        if not status.get("running") or not status.get("connected"):
             self.invalidate()
-            return {
-                "connected": False,
-                "quests": [],
-                "status": status,
-                "error": None,
-                "fetched_at": None,
-            }
+            return self._unconnected_listing(status, error=None)
 
         try:
             payload = self._refresh(force)
         except DiscordNativeError as exc:
             self.invalidate()
             status = self.native.status()
-            return {
-                "connected": False,
-                "quests": [],
-                "status": status,
-                "error": str(exc),
-                "fetched_at": None,
-            }
+            return self._unconnected_listing(status, error=str(exc))
 
         raw_quests = [q for q in payload.get("quests", []) if isinstance(q, dict)]
         app_ids = [
@@ -302,28 +375,33 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
 
         library_ids = self._safe(lambda: self.manager.db.get_library_ids(), set())
 
-        quests = [
-            self._decorate(
-                quest,
-                games.get(_application_id(quest.get("applicationId"))),
-                library_ids,
+        quests = []
+        for quest in raw_quests:
+            app_id = _application_id(quest.get("applicationId"))
+            quests.append(
+                self._decorate(
+                    quest,
+                    games.get(app_id) if app_id is not None else None,
+                    library_ids,
+                )
             )
-            for quest in raw_quests
-        ]
         with self._run_lock:
             queued = list(self._queue)
             playing = self._playing
             watching = self._watching
+            playing_via = self._playing_via
         if watching is not None:
             queued.insert(0, watching)
         queued_set = set(queued)
         live = self._live_values(time.monotonic())
         for quest in quests:
-            quest_id = quest.get("id")
+            quest_id = str(quest.get("id") or "")
             quest["queued"] = quest_id in queued_set
             if quest_id == playing or quest_id == watching:
                 quest["state"] = "running"
                 quest["action"] = "stop"
+                if quest_id == playing:
+                    quest["run_via"] = playing_via
             credited = live.get(quest_id)
             if credited is None:
                 continue
@@ -336,12 +414,25 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 quest["progress"] = round(
                     min(1.0, quest["progress_seconds"] / target), 4
                 )
+        manual = self._manual_entries(library_ids, queued_set, playing, live)
+        existing_ids = {q.get("id") for q in quests}
+        for item in manual:
+            if item.get("id") not in existing_ids:
+                quests.append(item)
         self._claim_overlay(quests)
         quests.sort(key=_sort_key)
         self._announce_completed(quests)
 
+        prefs = self.prefs()
+        effective_method = (
+            quest_prefs.QUEST_METHOD_DUMMY
+            if prefs.get(quest_prefs.QUEST_METHOD) == quest_prefs.QUEST_METHOD_DUMMY
+            else quest_prefs.QUEST_METHOD_HEARTBEAT
+        )
+
         return {
             "connected": True,
+            "effective_method": effective_method,
             "quests": quests,
             "status": status,
             "error": None,
@@ -351,7 +442,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             "enrollment_blocked_until": payload.get("enrollmentBlockedUntil"),
             "total_quests": payload.get("questCount", len(quests)),
             "orbs": self._orbs_value(payload.get("orbs")),
-            "prefs": self.prefs(),
+            "prefs": prefs,
             "queue": {
                 "ids": queued,
                 "active": playing or watching,
@@ -481,7 +572,13 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             "executables": [str(e.get("name", "")) for e in executables if e.get("name")],
             "process_name": str(executables[0].get("name", "")) if executables else None,
             "in_library": in_library,
-            "is_running": False,
+            "is_running": bool(
+                app_id is not None
+                and self._safe(
+                    lambda gid=app_id: self.manager.process_mgr.is_running(gid), False
+                )
+            ),
+            "source": "discord",
             "state": state,
             "claimed": claimed,
             "claimable": claimable,
@@ -495,6 +592,10 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
 
     def _find(self, quest_id: str) -> dict[str, Any] | None:
         wanted = str(quest_id)
+        with self._run_lock:
+            manual = self._manual_quests.get(wanted)
+        if manual is not None:
+            return dict(manual)
         for quest in self.list_quests().get("quests", []):
             if quest.get("id") == wanted:
                 return quest
@@ -502,6 +603,103 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             if quest.get("id") == wanted:
                 return quest
         return None
+
+    def add_quest_to_library(self, quest_id: str) -> tuple[bool, str]:
+        quest = self._find(quest_id)
+        if quest is None:
+            return False, "That quest is no longer in Discord's list"
+        if quest.get("kind") != "play":
+            return False, "Only game quests can be added to the library"
+        app_id = _application_id(quest.get("application_id"))
+        if app_id is None:
+            return False, "Discord did not send an application id for that quest"
+        ok, message = self._ensure_quest_in_library(quest, app_id)
+        if ok:
+            self.invalidate()
+            self._changed()
+        return ok, message
+
+    def start_catalogue_quest(
+        self,
+        game_id: int,
+        target_minutes: int = DEFAULT_MANUAL_TARGET_MINUTES,
+    ) -> tuple[bool, str]:
+        game = self.manager.get_game(game_id)
+        if game is None:
+            return False, "Game not found in catalogue. Sync the catalogue first."
+        try:
+            minutes = int(target_minutes)
+        except (TypeError, ValueError):
+            minutes = DEFAULT_MANUAL_TARGET_MINUTES
+        minutes = max(0, min(MAX_MANUAL_TARGET_MINUTES, minutes))
+
+        ok, lib_msg = self.manager.ensure_game_in_library(game_id)
+        if not ok:
+            return False, lib_msg
+
+        win_exes = self.manager.api.get_best_win32_executables(game.executables)
+        exe_names = [str(e.get("name", "")) for e in win_exes if e.get("name")]
+        if not exe_names:
+            exe_names = [derive_executable_name(game.name)]
+
+        quest_id = f"{MANUAL_QUEST_PREFIX}{game_id}"
+        manual_quest: dict[str, Any] = {
+            "id": quest_id,
+            "name": game.name,
+            "game_name": game.name,
+            "activity_name": game.name,
+            "publisher": None,
+            "kind": "play",
+            "task_key": "PLAY_ON_DESKTOP",
+            "enrolled": True,
+            "action": "run",
+            "video_url": None,
+            "video_thumbnail": None,
+            "application_id": str(game_id),
+            "icon_hash": game.icon_hash,
+            "tile_url": None,
+            "hero_url": None,
+            "logotype_url": None,
+            "accent": None,
+            "expires_at": None,
+            "seconds_left": None,
+            "target_seconds": minutes * 60,
+            "progress_seconds": 0,
+            "progress": 0.0,
+            "task_keys": ["PLAY_ON_DESKTOP"],
+            "reward": {
+                "label": None,
+                "labels": [],
+                "orbs": None,
+                "premium_orbs": None,
+                "avatar_decoration": False,
+                "in_game": False,
+            },
+            "executables": exe_names,
+            "process_name": exe_names[0],
+            "in_library": True,
+            "is_running": False,
+            "source": "catalogue",
+            "state": "ready",
+            "claimed": False,
+            "claimable": False,
+            "queued": False,
+        }
+        with self._run_lock:
+            self._manual_quests[quest_id] = manual_quest
+            self._skipped.discard(quest_id)
+            self._failures.pop(quest_id, None)
+            playing = self._playing
+        if playing == quest_id:
+            return True, f"{game.name} is already running"
+        if playing is not None:
+            added = self._enqueue(quest_id)
+            self._start_monitor()
+            self._changed()
+            if not added:
+                return True, f"{game.name} is already in the queue"
+            return True, f"Queued {game.name} behind the running quest"
+        return self._begin_play(manual_quest, game_id, force_dummy=True)
 
     def start_quest(self, quest_id: str) -> tuple[bool, str]:
         quest = self._find(quest_id)
@@ -518,6 +716,19 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         if app_id is None:
             return False, "Discord did not send an application id for that quest"
 
+        is_manual = quest.get("source") == "catalogue"
+        if (
+            not is_manual
+            and self._quest_method() == quest_prefs.QUEST_METHOD_HEARTBEAT
+            and self._is_suspended()
+        ):
+            until = self._suspended_until()
+            return (
+                False,
+                f"Discord has restricted quests on this account ({until}). "
+                "Switch to Dummy exe mode in Settings or wait until the restriction lifts.",
+            )
+
         with self._run_lock:
             self._skipped.discard(quest_id)
             self._failures.pop(quest_id, None)
@@ -531,7 +742,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                 return True, "That quest is already in the queue"
             return True, "Queued behind the running quest"
 
-        if not quest.get("enrolled"):
+        if not is_manual and not quest.get("enrolled"):
             try:
                 self.native.accept_quest(quest_id)
             except (DiscordNativeError, OSError) as exc:
@@ -539,7 +750,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             quest["enrolled"] = True
             self.invalidate()
 
-        return self._begin_play(quest, app_id)
+        return self._begin_play(quest, app_id, force_dummy=is_manual)
 
     def accept_quest(self, quest_id: str) -> tuple[bool, str]:
         quest = self._find(quest_id)
@@ -661,14 +872,21 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             playing = self._playing
             app_id = self._playing_app
             executable = self._playing_exe
+            playing_via = self._playing_via
             shown = self._activity_shown
-        if shown:
-            self._hide_activity()
-        if playing is not None and app_id is not None:
-            try:
-                self.native.send_heartbeat(playing, app_id, executable, terminal=True)
-            except (DiscordNativeError, OSError) as exc:
-                self._log("warning", f"Could not close the quest session: {exc}")
+        if playing_via == quest_prefs.QUEST_METHOD_DUMMY:
+            if app_id is not None and self.manager.process_mgr.is_running(app_id):
+                self.manager.stop_game(app_id)
+        else:
+            if shown:
+                self._hide_activity()
+            if playing is not None and app_id is not None:
+                try:
+                    self.native.send_heartbeat(
+                        playing, app_id, executable, terminal=True
+                    )
+                except (DiscordNativeError, OSError) as exc:
+                    self._log("warning", f"Could not close the quest session: {exc}")
         self._monitor_stop.set()
         self._monitor_wake.set()
         with self._run_lock:
@@ -677,6 +895,10 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             self._playing_exe = ""
             self._playing_name = ""
             self._playing_reward = None
+            self._playing_via = quest_prefs.QUEST_METHOD_HEARTBEAT
+            self._playing_manual = False
+            self._playing_start_progress = 0
+            self._manual_quests.clear()
             self._activity_shown = False
             self._watching = None
             self._watching_name = ""

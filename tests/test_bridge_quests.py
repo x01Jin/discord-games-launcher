@@ -151,6 +151,7 @@ def test_quest_prefs_default_and_save(game_manager, quest_payload, tmp_path):
     assert bridge.get_quest_prefs()["prefs"] == {
         "play_session_tail_min": 2,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -253,3 +254,40 @@ def test_start_quest_queue_rejects_bad_input(game_manager, quest_payload):
     bridge, _native = make_bridge(game_manager, quest_payload)
     result = bridge.start_quest_queue("quest-1")
     assert result["ok"] is False
+
+
+def test_add_quest_to_library_delegates(game_manager, quest_payload, monkeypatch):
+    events = []
+    bridge, _native = make_bridge(game_manager, quest_payload)
+    bridge.push = events.append
+    monkeypatch.setattr(
+        bridge.quest_service,
+        "add_quest_to_library",
+        lambda qid: (True, f"Added {qid}"),
+    )
+
+    result = bridge.add_quest_to_library("1")
+    assert result == {"ok": True, "message": "Added 1"}
+    assert {"type": "library_changed"} in events
+    assert bridge.add_quest_to_library("")["ok"] is False
+
+
+def test_start_catalogue_quest_delegates(game_manager, quest_payload, monkeypatch):
+    events = []
+    calls = []
+    bridge, _native = make_bridge(game_manager, quest_payload)
+    bridge.push = events.append
+    monkeypatch.setattr(
+        bridge.quest_service,
+        "start_catalogue_quest",
+        lambda gid, target_minutes=15: (
+            calls.append((gid, target_minutes)),
+            (True, "Running game"),
+        )[1],
+    )
+
+    result = bridge.start_catalogue_quest("100", 30)
+    assert result == {"ok": True, "message": "Running game"}
+    assert calls == [(100, 30)]
+    assert {"type": "library_changed"} in events
+    assert bridge.start_catalogue_quest("bad")["ok"] is False

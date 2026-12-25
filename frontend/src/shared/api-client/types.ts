@@ -100,6 +100,8 @@ export interface QuestReward {
   in_game: boolean;
 }
 
+export type QuestMethod = "heartbeat" | "dummy";
+
 export interface QuestGame {
   id: string;
   name: string;
@@ -128,6 +130,8 @@ export interface QuestGame {
   process_name: string | null;
   in_library: boolean;
   is_running: boolean;
+  source?: "discord" | "catalogue";
+  run_via?: QuestMethod;
   state: QuestState;
 
   claimed: boolean;
@@ -147,6 +151,8 @@ export interface QuestPrefs {
   play_session_tail_min: number;
 
   run_mode: "activity" | "silent";
+
+  quest_method: QuestMethod;
 
   test_mode: boolean;
 }
@@ -206,6 +212,7 @@ export interface SilentModeResult {
 
 export interface QuestsResult {
   connected: boolean;
+  effective_method?: QuestMethod;
   quests: QuestGame[];
   status?: DiscordStatus;
   error: string | null;
@@ -231,6 +238,30 @@ export interface ClearQueueResult {
   cleared: number;
 }
 
+export type UpdateStage =
+  | "idle"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "restarting"
+  | "error";
+
+export interface UpdateProgressState {
+  stage: UpdateStage;
+  version: string | null;
+  downloaded: number;
+  total: number;
+  percent: number;
+  staged_path: string | null;
+  verified: boolean;
+  error: string | null;
+}
+
+export interface InstallUpdateResult extends MutResult {
+  version?: string;
+  verified?: boolean;
+}
+
 export type DcglEventDetail =
   | { type: "library_changed" }
   | { type: "quests_changed" }
@@ -242,23 +273,34 @@ export type DcglEventDetail =
 
       target: number;
       kind: string;
-    };
+    }
+  | ({ type: "update_progress" } & UpdateProgressState);
 
 export interface AppInfo {
   version: string;
   repo_url: string;
   release_url: string;
+  can_auto_update?: boolean;
 }
 
 export interface UpdateStatus extends AppInfo {
   latest: string | null;
   update_available: boolean;
+  notes?: string | null;
+  published_at?: string | null;
+  asset_name?: string | null;
+  download_url?: string | null;
+  asset_size?: number | null;
+  sha256?: string | null;
+  checksums_url?: string | null;
   error: string | null;
 }
 
 export interface PywebviewApi {
   get_app_info(): Promise<AppInfo>;
   check_for_update(force?: boolean): Promise<UpdateStatus>;
+  get_update_state(): Promise<UpdateProgressState>;
+  install_update(): Promise<InstallUpdateResult>;
   open_project_page(target?: "repo" | "latest"): Promise<MutResult>;
 
   list_games(limit: number, offset: number): Promise<ListGamesResult>;
@@ -282,6 +324,11 @@ export interface PywebviewApi {
   start_discord(): Promise<MutResult>;
   open_quest_in_discord(quest_id: string): Promise<MutResult>;
   start_quest(quest_id: string): Promise<MutResult>;
+  add_quest_to_library(quest_id: string): Promise<MutResult>;
+  start_catalogue_quest(
+    game_id: string,
+    target_minutes?: number,
+  ): Promise<MutResult>;
   accept_quest(quest_id: string): Promise<MutResult>;
   claim_quest_reward(quest_id: string): Promise<ClaimResult>;
   stop_quest(quest_id: string): Promise<MutResult>;

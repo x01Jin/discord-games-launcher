@@ -1,6 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import type { DcglEventDetail, QuestsResult } from "../api-client";
+import type {
+  DcglEventDetail,
+  QuestsResult,
+  UpdateProgressState,
+} from "../api-client";
 
 function isDcglDetail(value: unknown): value is DcglEventDetail {
   if (typeof value !== "object" || value === null) return false;
@@ -8,7 +12,8 @@ function isDcglDetail(value: unknown): value is DcglEventDetail {
   return (
     type === "library_changed" ||
     type === "quests_changed" ||
-    type === "quest_progress"
+    type === "quest_progress" ||
+    type === "update_progress"
   );
 }
 
@@ -22,6 +27,12 @@ export function useDcglEvents(): void {
 
       if (detail.type === "quest_progress") {
         applyProgress(queryClient, detail);
+        return;
+      }
+
+      if (detail.type === "update_progress") {
+        const { type: _ignored, ...state } = detail;
+        queryClient.setQueryData<UpdateProgressState>(["update-progress"], state);
         return;
       }
 

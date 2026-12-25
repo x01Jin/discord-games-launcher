@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (must match launcher/__init__.py, e.g. v3.8.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark release as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and Publish Windows Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and validate version tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Release tag '$tag' must look like v3.8.0"
+          }
+          $initText = Get-Content -Path launcher/__init__.py -Raw
+          if ($initText -notmatch '__version__\s*=\s*"([^"]+)"') {
+            throw "Could not read __version__ from launcher/__init__.py"
+          }
+          $appVersion = $Matches[1]
+          $expectedTag = "v$appVersion"
+          if ($tag -ne $expectedTag) {
+            throw "Tag '$tag' does not match launcher/__init__.py version '$appVersion' (expected '$expectedTag')"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$appVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci && npm run lint && npm run build
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install Python dependencies
+        run: uv venv --python 3.12 && uv pip install -r requirements.txt
+
+      - name: Run quality gates
+        run: |
+          uv run --no-project ruff check launcher main.py templates tests
+          uv run --no-project pyright
+          uv run --no-project pytest -q
+
+      - name: Build DummyGame.exe template
+        run: uv run --no-project python templates/build_dummy.py
+
+      - name: Build dcgl.exe
+        run: uv run --no-project pyinstaller --noconfirm --clean dcgl.spec
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $exe = "dist/dcgl.exe"
+          if (-not (Test-Path $exe)) { throw "dist/dcgl.exe was not built" }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  dcgl.exe`n" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii -NoNewline
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/dcgl.exe
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          IS_PRERELEASE: ${{ inputs.prerelease || false }}
+        run: |
+          $exists = $true
+          try {
+            gh release view $env:TAG *> $null
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload $env:TAG dist/dcgl.exe dist/SHA256SUMS.txt --clobber
+          } else {
+            $args = @(
+              "release", "create", $env:TAG,
+              "dist/dcgl.exe", "dist/SHA256SUMS.txt",
+              "--title", "Discord Games Launcher $env:VERSION",
+              "--generate-notes"
+            )
+            if ($env:IS_PRERELEASE -eq "true" -or $env:TAG -match '-') {
+              $args += "--prerelease"
+            }
+            gh @args
+          }

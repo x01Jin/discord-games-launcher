@@ -71,7 +71,9 @@ export function RunningPage() {
       key: "watch",
       label: "Videos",
       empty: "No videos queued.",
-      items: pending.filter((q) => q.kind === "watch"),
+      items: pending.filter(
+        (q) => q.kind === "watch" || q.kind === "watch_mobile",
+      ),
     },
     {
       key: "play",
@@ -94,15 +96,15 @@ export function RunningPage() {
     reorder.mutate([...order, ...rest]);
   };
 
-  const subtitle = connected
-    ? [
-        runningGames ? runningGames + " running" : null,
-        watching ? "1 video" : null,
-        pending.length ? pending.length + " queued" : null,
-      ]
-        .filter(Boolean)
-        .join(" · ") || "Nothing is running right now"
-    : "Waiting for the Discord client";
+  const subtitle =
+    [
+      runningGames ? runningGames + " running" : null,
+      watching ? "1 video" : null,
+      pending.length ? pending.length + " queued" : null,
+    ]
+      .filter(Boolean)
+      .join(" · ") ||
+    (connected ? "Nothing is running right now" : "Dummy exe mode · idle");
 
   return (
     <section aria-label="Running" className="flex h-full min-h-0 flex-col">
@@ -136,7 +138,7 @@ export function RunningPage() {
         }
       />
 
-      {!connected ? (
+      {!connected && nothingMoving ? (
         isLoading ? (
           <div className="space-y-3 px-5 py-6">
             {[0, 1, 2].map((row) => (
@@ -146,8 +148,8 @@ export function RunningPage() {
         ) : (
           <EmptyState
             icon={<PlayIcon size={22} />}
-            title="Discord is not connected"
-            description="Connect Discord on the Quests page first."
+            title="Nothing is running"
+            description="Start a game from Quests in Dummy exe mode, or patch Discord for automatic quest queues."
             action={<Button onClick={() => setPage("quests")}>Open Quests</Button>}
           />
         )

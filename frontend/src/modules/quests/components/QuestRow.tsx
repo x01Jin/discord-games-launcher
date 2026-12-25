@@ -4,14 +4,21 @@ import {
   ClockIcon,
   OrbIcon,
   PlayIcon,
+  PlusIcon,
   StopIcon,
 } from "../../../shared/components/icons";
 import { Button, Checkbox, Chip, ProgressBar } from "../../../shared/components/primitives";
-import { formatPercent, formatProgress, formatTimeLeft } from "../../../shared/lib/format";
+import {
+  formatDuration,
+  formatPercent,
+  formatProgress,
+  formatTimeLeft,
+} from "../../../shared/lib/format";
 
 interface Props {
   quest: QuestGame;
   busy: boolean;
+  addingToLibrary?: boolean;
   selected: boolean;
   selectable: boolean;
 
@@ -21,6 +28,7 @@ interface Props {
   onStop: () => void;
   onWatch: () => void;
   onClaim: () => void;
+  onAddToLibrary?: () => void;
 }
 
 const KIND_LABEL: Record<QuestGame["kind"], string> = {
@@ -32,6 +40,7 @@ const KIND_LABEL: Record<QuestGame["kind"], string> = {
 export function QuestRow({
   quest,
   busy,
+  addingToLibrary = false,
   selected,
   selectable,
   watching = false,
@@ -40,10 +49,18 @@ export function QuestRow({
   onStop,
   onWatch,
   onClaim,
+  onAddToLibrary,
 }: Props) {
   const showProgress =
     quest.target_seconds > 0 &&
     (quest.enrolled || quest.progress_seconds > 0 || quest.state === "running");
+  const showOpenElapsed =
+    quest.target_seconds === 0 && quest.state === "running";
+  const canAddToLibrary =
+    quest.kind === "play" &&
+    Boolean(quest.application_id) &&
+    !quest.in_library &&
+    Boolean(onAddToLibrary);
   const urgent =
     quest.state === "ready" &&
     typeof quest.seconds_left === "number" &&
@@ -89,6 +106,14 @@ export function QuestRow({
             {quest.name}
           </p>
           {quest.state === "running" ? <Chip tone="success">Running</Chip> : null}
+          {quest.state === "running" && quest.run_via === "dummy" ? (
+            <Chip title="Running a dummy executable at the expected game path">
+              Dummy exe
+            </Chip>
+          ) : null}
+          {quest.kind === "play" && quest.in_library ? (
+            <Chip title="Added to your Library">In library</Chip>
+          ) : null}
           {watching ? (
             <Chip tone="accent" title="The queue is crediting this video">
               Watching
@@ -133,6 +158,10 @@ export function QuestRow({
               {formatProgress(quest.progress_seconds, quest.target_seconds)}
             </span>
           </div>
+        ) : showOpenElapsed ? (
+          <p className="mt-1 text-[11px] tabular-nums text-subtle">
+            Elapsed {formatDuration(quest.progress_seconds)}
+          </p>
         ) : null}
       </div>
 
@@ -166,15 +195,29 @@ export function QuestRow({
             : formatTimeLeft(quest.seconds_left)}
         </span>
 
-        <div className="flex w-[104px] justify-end">
-          <QuestAction
-            quest={quest}
-            busy={busy}
-            onStart={onStart}
-            onStop={onStop}
-            onWatch={onWatch}
-            onClaim={onClaim}
-          />
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
+          {canAddToLibrary ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              busy={addingToLibrary}
+              icon={<PlusIcon size={11} />}
+              onClick={onAddToLibrary}
+              title="Add this quest's game to your Library"
+            >
+              Library
+            </Button>
+          ) : null}
+          <div className="flex w-[92px] justify-end">
+            <QuestAction
+              quest={quest}
+              busy={busy}
+              onStart={onStart}
+              onStop={onStop}
+              onWatch={onWatch}
+              onClaim={onClaim}
+            />
+          </div>
         </div>
       </div>
     </div>

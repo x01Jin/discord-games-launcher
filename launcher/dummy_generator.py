@@ -71,8 +71,16 @@ class DummyGenerator:
 
         game_dir = self.output_dir / str(game_id)
         game_dir.mkdir(parents=True, exist_ok=True)
+        resolved_root = game_dir.resolve()
 
         exe_rel_path = Path(normalized_name)
+        candidate = (game_dir / exe_rel_path).resolve()
+        try:
+            candidate.relative_to(resolved_root)
+        except ValueError:
+            normalized_name = Path(normalized_name).name
+            exe_rel_path = Path(normalized_name)
+
         if exe_rel_path.parent != Path("."):
             sub_dir = game_dir / exe_rel_path.parent
             sub_dir.mkdir(parents=True, exist_ok=True)

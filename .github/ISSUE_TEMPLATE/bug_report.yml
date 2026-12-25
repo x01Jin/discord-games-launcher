@@ -1,0 +1,67 @@
+name: Bug report
+description: Report broken behavior, crashes, or UI issues.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please strip any personal account details from logs before posting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Tell us what went wrong and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps so we can hit the same bug.
+      placeholder: |
+        1. Open Quests
+        2. Switch Quest method to Dummy exe in Settings
+        3. Click Run
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Check the version at the bottom of the sidebar or in Settings.
+      placeholder: "v3.7.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: quest_mode
+    attributes:
+      label: Discord launch patch / Quest mode
+      options:
+        - Patched (Heartbeat)
+        - Patched (Dummy exe)
+        - Unpatched (Dummy exe)
+        - Not sure / N/A
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant lines from `%LOCALAPPDATA%\discord-games-launcher\logs` if you have them.
+      render: text
+    validations:
+      required: false

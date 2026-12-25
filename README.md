@@ -4,7 +4,7 @@
 
 <img src="assets/dcgl.png" alt="Discord Games Launcher" width="256">
 
-A Windows app that makes Discord show a game as playing without owning it, and finishes quests from the client you already have open. Library games run as a small dummy process named what Discord looks for; quests need no process at all.
+A Windows app that shows a game as playing on Discord without owning it, and finishes Discord quests either through a dummy executable at the game's expected path or through the running Discord client.
 
 </div>
 
@@ -18,72 +18,71 @@ A Windows app that makes Discord show a game as playing without owning it, and f
 
 ## How it works
 
-Discord scans running processes about every 15 seconds and matches executable names against its own game database. For a library game the launcher copies a prebuilt dummy executable to the process name the game needs and starts it, so Discord shows "Playing <game>" for as long as the process runs. Stopping ends the children first, then the parent.
+Discord scans running processes about every 15 seconds and matches executable paths against its game database. For library games (and for quests in Dummy exe mode), the launcher copies a prebuilt dummy executable to the path and filename Discord expects and starts it, so Discord shows "Playing <game>" while it runs. Stopping ends child processes first, then the parent.
 
-A quest run works differently: it posts the same play-time heartbeat Discord's client posts, so no process, window, or library entry is created.
+Quests can run in two ways, controlled from **Settings -> Quest runs**:
+
+- **Dummy exe (Library)**: Adds the quest's game to your Library, places the dummy executable at the expected directory path, and runs it so Discord detects the game naturally. Works even if you never patch Discord.
+- **Patched (Heartbeat)**: Reads quests directly from the running Discord client over loopback and posts play-time heartbeats or video progress without launching an extra process.
+
+If you choose not to patch Discord, the Quests page stays usable and automatically defaults to **Dummy exe** mode: search or pick any game from the synced Discord catalogue or your Library, choose a duration (15 min, 30 min, 60 min, or no limit), and run it directly.
+
+> [!CAUTION]
+> Discord has been enforcing against quest automation since April 2026 and can place temporary quest restrictions on accounts. Patched heartbeat runs pause automatically if Discord flags your account with a quest restriction. Use quest automation at your own risk.
 
 ## Quests
 
-The Quests view lists desktop play quests and video quests from your own client, including the ones Discord keys for its phone app. Each row carries the game, its executable, the reward, the time left, and the one button that fits the quest state (Run, Stop, or Watch).
+- **With Discord patched**: Lists desktop play quests and video quests (including mobile video quests) from your client, shows your Orb balance, lets you sort/filter/queue quests, adds any detected play quest game to your Library on click (or automatically when running in Dummy exe mode), and claims finished rewards.
+- **Without Discord patched**: Defaults to Dummy exe mode. Pick any game from your Library or the Discord Catalogue, launch the dummy exe at its expected path, track the timer live on the Quests and Running pages, and open Discord's Quests page to accept or claim rewards.
+- Finished runs post a Windows notification naming the quest and reward so queues can run in the background.
 
-The header shows the orb balance next to the quest counts. Sort by suggested order, expiry, orbs, or progress, filter by reward and quest type, and tick rows to queue them. Start selected accepts the quests you never accepted, runs play quests one at a time, and credits videos in the background; a play quest started while another runs joins the queue.
-
-Quests are read out of the running client over loopback. A quest only counts after you accept it, so Run and Watch accept it first through the client: there is no separate Accept step and no Discord window opens. A quest run adds nothing to your library and copies nothing to disk.
-
-A run that finishes on its own posts a Windows notification naming the quest and its reward, so a queue can be left running. A finished quest keeps its reward until claimed; the row then reads Claim, which claims through the running client. Discord answers some claims with a captcha, which can only be solved in its own window, so the client is brought to its quest page for it.
-
-If Discord was started without the local endpoint, the view offers one setup that adds the flag to your Discord shortcuts and startup entry. It restarts Discord once, and the list is there every time Discord starts.
-
-Settings holds Play activity (show a run on your profile or keep it private) and the pause between quests in minutes, which spaces finished runs out. The same page lists every Discord entry the setup touched, so the switch can be removed again.
-
-Read [docs/dev/quests.md](docs/dev/quests.md) for how the reading works and where it fails.
+Read [docs/dev/quests.md](docs/dev/quests.md) for how the Discord client reader works.
 
 ## Catalogue
 
-Browse every game Discord can display as activity.
+Browse every game Discord can detect as activity.
 
-- Search by game name or executable, filtered in SQL as you type.
-- 200 games per page, loaded as you scroll, with only the visible rows mounted.
-- Select several games and add them together; games you already own are marked and skipped.
-- Only games with a Windows build are listed.
+- Search by game name or Windows executable path, filtered in SQL as you type.
+- 200 games per page, loaded as you scroll, with only visible rows mounted.
+- Select multiple games and add them together; games already in your Library are marked and skipped.
+- Only games with a Windows executable are listed.
 
 ## Library
 
-Your games, with the state Discord sees.
+Your saved games, including any game added from Catalogue or from Quests.
 
-- Each row shows running or stopped and the exact process name.
-- Start and Stop on the row, plus a menu to remove.
-- Tick rows to remove several at once, or Select all; removal asks first.
-- Removal stops the process, deletes the copied executable and its folder, and drops the database entry.
-- Repair rebuilds the dummy files for every game, for when a file went missing.
+- Each row shows running or stopped and the exact executable name.
+- Start and Stop per row, or Stop all from the header.
+- Select rows to remove them together; removal stops the process, deletes the copied dummy files, and drops the database row.
+- Repair recreates missing dummy files and refreshes outdated executable paths.
 
-## Download
+## Download and Auto-Update
 
-Get `dcgl.exe` from [GitHub Releases](https://github.com/x01Jin/discord-games-launcher/releases). There is no installer; the executable is self-contained and the game database fills in on first launch.
+Get `dcgl.exe` from [GitHub Releases](https://github.com/x01Jin/discord-games-launcher/releases). There is no installer; the executable is self-contained and fills the game database on first launch.
+
+When a newer release is published on GitHub, the sidebar shows an **Update available** badge and **Settings -> Updates** lets you download it in-app, verify its SHA-256 hash against `SHA256SUMS.txt`, swap `dcgl.exe`, and restart automatically.
 
 ## Quick start
 
-1. Start `dcgl.exe`. The first launch downloads the game database.
-2. Open Quests and press Run on a quest.
-3. To play something else, find it in the Catalogue and press Add.
-4. Start and stop it from the Library, or press Stop all.
-5. Check Discord: the status appears within about 15 seconds of a process starting.
+1. Start `dcgl.exe`. First launch syncs the game database from Discord.
+2. Open **Quests**. Either pick a game right away in **Dummy exe** mode, or patch Discord once if you want automatic quest detection, video quests, and in-app claiming.
+3. Switch between **Patched** and **Dummy exe** quest runs anytime under **Settings -> Quest runs**.
+4. To show any other game on your profile, find it in **Catalogue**, add it to **Library**, and press **Start**.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit
 - The Discord desktop app
 - 500 MB free disk space
-- Internet for the first database sync (about 20,000 games)
+- Internet for the initial game catalogue sync (~20,000 games)
 
 ## Limits
 
-- Windows only. Discord's detection works differently on macOS and Linux.
+- Windows only. Discord's game detection works differently on macOS and Linux.
 - Only games Discord already knows can be simulated.
-- Basic "Playing" status, with no rich presence details.
-- The catalogue comes from an undocumented Discord endpoint. Cached data keeps working if it changes.
-- Some anti-cheat protected games use process names that cannot be mimicked.
+- Shows basic "Playing" status without custom Rich Presence text.
+- The catalogue comes from Discord's public detectable-applications endpoint. Cached data keeps working if the endpoint is unreachable.
 
 ## Documentation
 
-[Documentation index](docs/index.md) covers installation, the bridge, the database, and the quest reader.
+[Documentation index](docs/index.md) covers installation, architecture, the bridge, the database, and the quest reader. See [CONTRIBUTING.md](CONTRIBUTING.md) if you want to build from source or open a pull request, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.

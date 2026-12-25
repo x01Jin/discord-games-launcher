@@ -75,6 +75,10 @@ def test_games_cache():
         assert results[0].name == "Test Game"
         print(f"  Search works: found '{results[0].name}'")
 
+        exe_results = db.search_games("another.exe")
+        assert len(exe_results) == 1
+        assert exe_results[0].name == "Another Game"
+
         stats = db.get_cache_stats()
         assert stats["cached_games"] == 2
         print(f"  Stats: {stats}")

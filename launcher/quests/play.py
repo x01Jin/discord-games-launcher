@@ -9,6 +9,7 @@ from launcher.discord_native import DiscordNativeError
 from launcher.rpc_activity import RpcError
 
 from .model import (
+    DUMMY_REFRESH_SECONDS,
     PLAY_BEAT_SECONDS,
     PLAY_STALL_BEATS,
     PLAY_TIMEOUT_SECONDS,
@@ -32,8 +33,47 @@ class PlayMixin:
             return quest_prefs.MODE_ACTIVITY
         return mode if mode in quest_prefs.RUN_MODES else quest_prefs.MODE_ACTIVITY
 
-    def _begin_play(
+    def _quest_method(self) -> str:
+        try:
+            method = str(self.prefs().get(quest_prefs.QUEST_METHOD) or "")
+        except (OSError, ValueError):
+            return quest_prefs.QUEST_METHOD_HEARTBEAT
+        return (
+            method
+            if method in quest_prefs.QUEST_METHODS
+            else quest_prefs.QUEST_METHOD_HEARTBEAT
+        )
+
+    def _ensure_quest_in_library(
         self, quest: dict[str, Any], app_id: int
+    ) -> tuple[bool, str]:
+        game_name = str(
+            quest.get("activity_name")
+            or quest.get("game_name")
+            or quest.get("name")
+            or f"Game {app_id}"
+        )
+        raw_exes = [str(exe) for exe in (quest.get("executables") or []) if exe]
+        if not raw_exes:
+            preferred = str(
+                quest.get("process_name") or derive_executable_name(game_name)
+            )
+            raw_exes = [preferred]
+        exec_entries = [
+            {"os": "win32", "name": exe, "is_launcher": False} for exe in raw_exes
+        ]
+        return self.manager.ensure_game_in_library(
+            app_id,
+            name=game_name,
+            icon_hash=quest.get("icon_hash"),
+            executables=exec_entries,
+        )
+
+    def _begin_play(
+        self,
+        quest: dict[str, Any],
+        app_id: int,
+        force_dummy: bool = False,
     ) -> tuple[bool, str]:
         quest_id = str(quest.get("id"))
         name = str(quest.get("name") or "")
@@ -42,11 +82,53 @@ class PlayMixin:
         )
         task_key = str(quest.get("task_key") or "")
         executable = str(
-            quest.get("process_name")
-            or derive_executable_name(game_name)
+            quest.get("process_name") or derive_executable_name(game_name)
         )
         target = int(quest.get("target_seconds") or 0)
+        is_manual = bool(quest.get("source") == "catalogue")
+        via = (
+            quest_prefs.QUEST_METHOD_DUMMY
+            if (force_dummy or is_manual or self._quest_method() == quest_prefs.QUEST_METHOD_DUMMY)
+            else quest_prefs.QUEST_METHOD_HEARTBEAT
+        )
         now = time.monotonic()
+
+        if via == quest_prefs.QUEST_METHOD_DUMMY:
+            ok, lib_msg = self._ensure_quest_in_library(quest, app_id)
+            if not ok:
+                return False, lib_msg
+            if not self.manager.process_mgr.is_running(app_id):
+                ok, start_msg = self.manager.start_game(app_id)
+                if not ok:
+                    return False, start_msg
+            start_progress = 0 if is_manual else max(0, int(quest.get("progress_seconds") or 0))
+            with self._run_lock:
+                self._playing = quest_id
+                self._playing_app = app_id
+                self._playing_exe = executable
+                self._playing_name = name or game_name
+                self._playing_reward = self._reward_label(quest)
+                self._playing_target = max(0, target)
+                self._playing_at = now
+                self._playing_task = task_key
+                self._playing_via = quest_prefs.QUEST_METHOD_DUMMY
+                self._playing_manual = is_manual
+                self._playing_start_progress = start_progress
+                self._beat_next = now + DUMMY_REFRESH_SECONDS
+                self._beats = 0
+                self._idle_beats = 0
+                self._last_credited = start_progress
+                self._activity_shown = False
+            self._track_progress(quest_id, start_progress, target, "play")
+            self.invalidate()
+            self._start_monitor()
+            self._changed()
+            self._log(
+                "info",
+                f"Running {name or game_name!r} with dummy executable {executable}",
+            )
+            return True, f"Running {name or game_name} via dummy executable"
+
         try:
             first = self.native.send_heartbeat(
                 quest_id, app_id, executable, task_key=task_key or None
@@ -65,6 +147,9 @@ class PlayMixin:
             self._playing_target = max(0, target)
             self._playing_at = now
             self._playing_task = task_key
+            self._playing_via = quest_prefs.QUEST_METHOD_HEARTBEAT
+            self._playing_manual = False
+            self._playing_start_progress = 0
             self._beat_next = now + PLAY_BEAT_SECONDS
             self._beats = 1
             self._idle_beats = 0
@@ -122,6 +207,97 @@ class PlayMixin:
         )
         return " · Discord did not take the game activity"
 
+    def _check_dummy_play(
+        self,
+        now: float,
+        quest_id: str,
+        app_id: int,
+        target: int,
+        started: float,
+        beat_next: float,
+        is_manual: bool,
+    ) -> None:
+        if not self.manager.process_mgr.is_running(app_id):
+            self._stop_playing(
+                "Dummy process exited, ending the quest run", close=False, tail=False
+            )
+            return
+
+        if is_manual:
+            elapsed = int(max(0.0, now - started))
+            self._track_progress(quest_id, elapsed, target, "play")
+            if target > 0 and elapsed >= target:
+                with self._run_lock:
+                    name = self._playing_name
+                self._notify_finished(name, None, quest_id)
+                self._stop_playing(
+                    "Quest timer finished, stopping the dummy process",
+                    close=False,
+                    tail=True,
+                )
+            return
+
+        if now - started > PLAY_TIMEOUT_SECONDS:
+            self._stop_playing(
+                "Stopped the quest session after four hours", close=False
+            )
+            return
+        if now < beat_next:
+            return
+        with self._run_lock:
+            self._beat_next = now + DUMMY_REFRESH_SECONDS
+
+        try:
+            payload = self._refresh(force=True)
+        except (DiscordNativeError, OSError):
+            return
+
+        with self._run_lock:
+            if self._playing != quest_id:
+                return
+            name = self._playing_name
+            reward = self._playing_reward
+            start_progress = getattr(self, "_playing_start_progress", 0)
+
+        raw = next(
+            (
+                item
+                for item in (payload.get("quests") or [])
+                if isinstance(item, dict) and str(item.get("id")) == quest_id
+            ),
+            None,
+        )
+        if raw is None:
+            self._stop_playing(
+                "The running quest is gone from Discord", close=False, tail=False
+            )
+            return
+        try:
+            raw_target = int(raw.get("target") or target)
+            progress = int(raw.get("progress") or 0)
+        except (TypeError, ValueError):
+            return
+
+        completed = bool(raw.get("completedAt")) or (
+            raw_target > 0 and progress >= raw_target
+        )
+        self._track_progress(quest_id, progress, raw_target, "play")
+        if completed:
+            self._notify_finished(name, reward, quest_id)
+            self._stop_playing(
+                "Quest finished, starting the next one", close=False
+            )
+            return
+        if self._test_mode() and progress > start_progress:
+            self._log(
+                "info",
+                f"Test mode: Discord credited dummy-process progress for {name!r}, "
+                "stopping before the quest finishes",
+            )
+            self._stop_playing(
+                "Test mode: quest left unfinished", close=False, tail=False
+            )
+
     def _check_play(self, now: float) -> None:
         with self._run_lock:
             quest_id = self._playing
@@ -131,7 +307,16 @@ class PlayMixin:
             target = self._playing_target
             started = self._playing_at
             beat_next = self._beat_next
+            playing_via = getattr(
+                self, "_playing_via", quest_prefs.QUEST_METHOD_HEARTBEAT
+            )
+            is_manual = getattr(self, "_playing_manual", False)
         if quest_id is None or app_id is None:
+            return
+        if playing_via == quest_prefs.QUEST_METHOD_DUMMY:
+            self._check_dummy_play(
+                now, quest_id, app_id, target, started, beat_next, is_manual
+            )
             return
         if now - started > PLAY_TIMEOUT_SECONDS:
             self._stop_playing("Stopped the quest session after four hours")
@@ -223,6 +408,10 @@ class PlayMixin:
             quest_id = self._playing
             app_id = self._playing_app
             executable = self._playing_exe
+            playing_via = getattr(
+                self, "_playing_via", quest_prefs.QUEST_METHOD_HEARTBEAT
+            )
+            is_manual = getattr(self, "_playing_manual", False)
             if quest_id is None:
                 return
             shown = self._activity_shown
@@ -234,19 +423,30 @@ class PlayMixin:
             self._playing_target = 0
             self._playing_at = 0.0
             self._playing_task = ""
+            self._playing_via = quest_prefs.QUEST_METHOD_HEARTBEAT
+            self._playing_manual = False
+            self._playing_start_progress = 0
             self._beat_next = 0.0
             self._beats = 0
             self._idle_beats = 0
             self._last_credited = None
             self._activity_shown = False
+            if is_manual and quest_id not in self._queue:
+                self._manual_quests.pop(quest_id, None)
         self._forget_progress(quest_id)
-        if shown:
-            self._clear_activity()
-        if close and app_id is not None:
-            try:
-                self.native.send_heartbeat(quest_id, app_id, executable, terminal=True)
-            except (DiscordNativeError, OSError) as exc:
-                self._log("warning", f"Could not close the quest session: {exc}")
+        if playing_via == quest_prefs.QUEST_METHOD_DUMMY:
+            if app_id is not None and self.manager.process_mgr.is_running(app_id):
+                self.manager.stop_game(app_id)
+        else:
+            if shown:
+                self._clear_activity()
+            if close and app_id is not None:
+                try:
+                    self.native.send_heartbeat(
+                        quest_id, app_id, executable, terminal=True
+                    )
+                except (DiscordNativeError, OSError) as exc:
+                    self._log("warning", f"Could not close the quest session: {exc}")
         tail_minutes = int(self.prefs().get(quest_prefs.PLAY_SESSION_TAIL_MIN) or 0)
         if tail and tail_minutes > 0:
             upper = tail_minutes * 60.0

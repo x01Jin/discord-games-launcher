@@ -7,6 +7,7 @@ def test_defaults_when_no_file(tmp_path):
     assert prefs.load(tmp_path / "missing.json") == {
         "play_session_tail_min": 2,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -17,6 +18,7 @@ def test_save_and_load_round_trip(tmp_path):
     assert prefs.load(path) == {
         "play_session_tail_min": 7,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
     assert json.loads(path.read_text(encoding="utf-8"))["play_session_tail_min"] == 7
@@ -29,6 +31,7 @@ def test_save_merges_into_existing_values(tmp_path):
     assert saved == {
         "play_session_tail_min": 5,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -37,6 +40,7 @@ def test_unknown_keys_are_dropped(tmp_path):
     assert prefs.save({"nonsense": 1, "hide_activity": True}, tmp_path / "s.json") == {
         "play_session_tail_min": 2,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -65,6 +69,7 @@ def test_update_only_touches_named_values(tmp_path):
     assert prefs.update(path, play_session_tail_min=3) == {
         "play_session_tail_min": 3,
         "run_mode": "activity",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -73,6 +78,13 @@ def test_run_mode_keeps_known_values_and_drops_others(tmp_path):
     assert prefs.save({"run_mode": "silent"}, tmp_path / "a.json")["run_mode"] == "silent"
     assert prefs.save({"run_mode": "loud"}, tmp_path / "b.json")["run_mode"] == "activity"
     assert prefs.save({"run_mode": None}, tmp_path / "c.json")["run_mode"] == "activity"
+
+
+def test_quest_method_keeps_known_values_and_drops_others(tmp_path):
+    assert prefs.save({"quest_method": "dummy"}, tmp_path / "a.json")["quest_method"] == "dummy"
+    assert prefs.save({"quest_method": "DUMMY"}, tmp_path / "b.json")["quest_method"] == "dummy"
+    assert prefs.save({"quest_method": "magic"}, tmp_path / "c.json")["quest_method"] == "heartbeat"
+    assert prefs.save({"quest_method": 123}, tmp_path / "d.json")["quest_method"] == "heartbeat"
 
 
 def test_test_mode_only_accepts_booleans(tmp_path):

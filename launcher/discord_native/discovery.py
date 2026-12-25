@@ -139,7 +139,7 @@ def _listening_ports(pids: Iterable[int]) -> list[int]:
     return ports
 
 
-def _http_json(port: int, path: str = "/json/list", timeout: float = 1.0) -> Any:
+def _http_json(port: int, path: str = "/json/list", timeout: float = 0.35) -> Any:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         conn.request("GET", path)

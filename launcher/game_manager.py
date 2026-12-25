@@ -132,6 +132,37 @@ class GameManager(MaintenanceMixin):
         except (DummyGeneratorError, sqlite3.Error, OSError) as e:
             return False, f"Failed to add game: {e}"
 
+    def ensure_game_in_library(
+        self,
+        game_id: int,
+        name: str | None = None,
+        icon_hash: str | None = None,
+        executables: list[dict[str, Any]] | None = None,
+    ) -> tuple[bool, str]:
+        if self.db.get_game(game_id) is None:
+            if not name or not executables:
+                return False, "Game not found in cache"
+            if not self.db.ensure_game_row(game_id, name, icon_hash, executables):
+                return False, "Could not save game metadata to cache"
+
+        if self.db.is_in_library(game_id):
+            lib_game = self.db.get_library_game(game_id)
+            if lib_game is not None:
+                best = (
+                    lib_game.executables[0].get("name", lib_game.process_name)
+                    if lib_game.executables
+                    else lib_game.process_name
+                )
+                try:
+                    self.dummy_gen.ensure_dummy_for_game(
+                        game_id=game_id, process_name=best
+                    )
+                except (DummyGeneratorError, OSError) as e:
+                    return False, f"Failed to prepare game executable: {e}"
+            return True, "Game is already in library"
+
+        return self.add_to_library(game_id)
+
     def remove_from_library(self, game_id: int) -> tuple:
         if not self.db.is_in_library(game_id):
             return False, "Game is not in library"

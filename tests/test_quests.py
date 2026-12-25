@@ -516,6 +516,7 @@ def test_listing_includes_orbs_and_default_prefs(game_manager, cached_game, tmp_
     assert listing["prefs"] == {
         "play_session_tail_min": 2,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -565,11 +566,13 @@ def test_prefs_round_trip(game_manager, tmp_path):
     assert service.update_prefs({"play_session_tail_min": 5}) == {
         "play_session_tail_min": 5,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
     assert make_service(game_manager, FakeNative(), prefs_path=path).prefs() == {
         "play_session_tail_min": 5,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -579,16 +582,19 @@ def test_prefs_reject_out_of_range_tail(game_manager, tmp_path):
     assert service.update_prefs({"play_session_tail_min": 900}) == {
         "play_session_tail_min": 30,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
     assert service.update_prefs({"play_session_tail_min": -3}) == {
         "play_session_tail_min": 0,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
     assert service.update_prefs({"play_session_tail_min": "soon"}) == {
         "play_session_tail_min": 0,
         "run_mode": "silent",
+        "quest_method": "heartbeat",
         "test_mode": False,
     }
 
@@ -1447,3 +1453,141 @@ def test_a_finished_quest_pushes_the_new_state(game_manager, cached_game):
     service._monitor_tick(service._beat_next + 0.1)
 
     assert pushes == ["changed", "changed"]
+
+
+def test_list_quests_short_circuits_when_discord_is_unpatched(game_manager):
+    native = FakeNative(
+        state={
+            "installed": True,
+            "running": True,
+            "connected": False,
+            "hint": "Discord is running without the endpoint.",
+        }
+    )
+    service = make_service(game_manager, native)
+    listing = service.list_quests(force=True)
+    assert listing["connected"] is False
+    assert listing["effective_method"] == "dummy"
+    assert listing["quests"] == []
+    assert listing["prefs"]["quest_method"] == "heartbeat"
+    assert native.reads == 0
+
+
+def test_dummy_mode_adds_detected_quest_game_to_library_and_runs_dummy(
+    game_manager, cached_game, monkeypatch
+):
+    started = []
+    stopped = []
+    running_ids = set()
+
+    def fake_start(game_id, exe_path, game_name="Game"):
+        started.append((game_id, exe_path, game_name))
+        running_ids.add(game_id)
+        return 4242
+
+    def fake_stop(game_id):
+        stopped.append(game_id)
+        running_ids.discard(game_id)
+        return True
+
+    monkeypatch.setattr(game_manager.process_mgr, "start_process", fake_start)
+    monkeypatch.setattr(game_manager.process_mgr, "stop_process", fake_stop)
+    monkeypatch.setattr(
+        game_manager.process_mgr, "is_running", lambda gid: gid in running_ids
+    )
+
+    data = payload(quest("1", app_id="100", target=900, progress=0))
+    native = FakeNative(payload=data)
+    service = make_service(game_manager, native)
+    service.update_prefs({"quest_method": "dummy"})
+
+    ok, message = service.start_quest("1")
+    assert ok is True
+    assert "dummy" in message.lower()
+    assert native.heartbeats == []
+    assert game_manager.is_in_library(100) is True
+    assert started and started[0][0] == 100
+    assert started[0][1].name == "testgame.exe"
+    assert started[0][1].is_file()
+
+    # Discord credits progress naturally; monitor detects completion and stops dummy.
+    native.payload["quests"][0]["progress"] = 900
+    native.payload["quests"][0]["completedAt"] = "2026-01-01T00:15:00+00:00"
+    service._monitor_tick(service._beat_next + 0.1)
+
+    assert service._playing is None
+    assert stopped == [100]
+    assert native.heartbeats == []
+
+
+def test_add_quest_to_library_registers_uncached_quest_game(game_manager):
+    native = FakeNative(payload=payload(quest("9", app_id="999", game="New Quest Game")))
+    service = make_service(game_manager, native)
+
+    ok, _msg = service.add_quest_to_library("9")
+
+    assert ok is True
+    assert game_manager.is_in_library(999) is True
+    lib_game = game_manager.db.get_library_game(999)
+    assert lib_game is not None
+    assert lib_game.process_name == "NewQuestGame.exe"
+
+
+def test_catalogue_quest_works_when_discord_is_unpatched(
+    game_manager, cached_game, monkeypatch
+):
+    running_ids = set()
+    stopped = []
+
+    def fake_start(game_id, exe_path, game_name="Game"):
+        running_ids.add(game_id)
+        return 5151
+
+    def fake_stop(game_id):
+        stopped.append(game_id)
+        running_ids.discard(game_id)
+        return True
+
+    monkeypatch.setattr(game_manager.process_mgr, "start_process", fake_start)
+    monkeypatch.setattr(game_manager.process_mgr, "stop_process", fake_stop)
+    monkeypatch.setattr(
+        game_manager.process_mgr, "is_running", lambda gid: gid in running_ids
+    )
+
+    native = FakeNative(
+        state={"installed": True, "running": True, "connected": False, "hint": "unpatched"}
+    )
+    service = make_service(game_manager, native)
+
+    ok, _msg = service.start_catalogue_quest(100, target_minutes=15)
+    assert ok is True
+    assert game_manager.is_in_library(100) is True
+    assert service._playing == "manual:100"
+
+    listing = service.list_quests()
+    assert listing["connected"] is False
+    assert listing["effective_method"] == "dummy"
+    assert len(listing["quests"]) == 1
+    assert listing["quests"][0]["id"] == "manual:100"
+    assert listing["quests"][0]["state"] == "running"
+    assert listing["quests"][0]["run_via"] == "dummy"
+
+    # Timer reaches 15 min -> stops dummy process automatically.
+    service._monitor_tick(service._playing_at + 901.0)
+    assert service._playing is None
+    assert stopped == [100]
+
+
+def test_heartbeat_mode_blocks_when_account_quest_access_suspended(
+    game_manager, cached_game
+):
+    data = payload(quest("1", app_id="100"))
+    data["suspendedUntil"] = "2026-09-10T00:00:00+00:00"
+    native = FakeNative(payload=data)
+    service = make_service(game_manager, native)
+    service.list_quests()
+
+    ok, message = service.start_quest("1")
+    assert ok is False
+    assert "restricted" in message.lower()
+    assert native.heartbeats == []

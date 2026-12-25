@@ -71,7 +71,11 @@ class QueueMixin:
         with self._run_lock:
             count = len(self._queue) + (1 if self._watching else 0)
             watching = self._watching
+            playing = self._playing
             self._queue.clear()
+            for qid in list(self._manual_quests):
+                if qid != playing:
+                    self._manual_quests.pop(qid, None)
             self._skipped.clear()
             self._failures.clear()
             self._retry_at.clear()
@@ -122,6 +126,8 @@ class QueueMixin:
             if quest_id not in self._queue:
                 return False, "That quest is not waiting in the queue"
             self._queue.remove(quest_id)
+            if quest_id != self._playing:
+                self._manual_quests.pop(quest_id, None)
             left = len(self._queue)
         return True, f"Removed it from the queue, {left} left"
 
@@ -152,6 +158,16 @@ class QueueMixin:
                 return False
         quest_id = self._next_queued("watch")
         if quest_id is None:
+            return False
+        if self._is_suspended():
+            self._log(
+                "warning",
+                "Skipping queued video quests while Discord has quest access restricted",
+            )
+            with self._run_lock:
+                self._skipped.add(quest_id)
+                self._queue = [q for q in self._queue if q != quest_id]
+            self._changed()
             return False
         quest = self._find(quest_id) or {}
         if not quest.get("enrolled"):

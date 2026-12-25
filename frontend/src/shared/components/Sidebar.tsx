@@ -137,17 +137,23 @@ export function Sidebar() {
 function ProjectLink() {
   const { data: info } = useAppInfo();
   const { data: update } = useUpdateStatus();
+  const setPage = useUiStore((state) => state.setPage);
   const version = info?.version ?? "";
   const available = Boolean(update?.update_available);
-  const target = available ? "latest" : "repo";
   const title = available
-    ? "Version " + (update?.latest ?? "") + " is available"
+    ? "Version v" + (update?.latest ?? "") + " is available. Open Settings to update."
     : "Open the GitHub repository";
 
   return (
     <button
       type="button"
-      onClick={() => void bridge.open_project_page(target)}
+      onClick={() => {
+        if (available) {
+          setPage("settings");
+        } else {
+          void bridge.open_project_page("repo");
+        }
+      }}
       title={title}
       className="flex w-full items-center gap-2 text-left text-[12px] text-subtle transition-colors hover:text-ink"
     >

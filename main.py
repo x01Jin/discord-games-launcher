@@ -11,6 +11,7 @@ from platformdirs import user_data_dir
 from screeninfo import get_monitors
 
 from launcher import __version__ as APP_VERSION
+from launcher import updates
 from launcher.api import DiscordAPIClient
 from launcher.bridge import Bridge
 from launcher.database import Database
@@ -76,6 +77,19 @@ def _claim_single_instance() -> bool:
         return True
     except (AttributeError, OSError):
         return True
+
+
+def _release_single_instance() -> None:
+    global _INSTANCE_HANDLE
+    handle, _INSTANCE_HANDLE = _INSTANCE_HANDLE, None
+    if handle is None or os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
+    except (AttributeError, OSError):
+        pass
 
 
 def _report_fatal(message: str) -> None:
@@ -208,6 +222,11 @@ def main():
         print("Another copy is already running; brought it to the front.")
         return
 
+    try:
+        updates.cleanup_old_binary()
+    except OSError:
+        pass
+
     game_manager = None
     logger = None
     quest_service = None
@@ -248,6 +267,7 @@ def main():
             )
 
         bridge.push = _push
+        bridge.on_restart_requested = window.destroy
         window.events.shown += lambda *a: _apply_native_frame_style(window)
 
         print("Ready!")
@@ -271,6 +291,7 @@ def main():
             game_manager.process_mgr.force_cleanup_all()
         if logger:
             logger.app_exit()
+        _release_single_instance()
 
 if __name__ == "__main__":
     main()

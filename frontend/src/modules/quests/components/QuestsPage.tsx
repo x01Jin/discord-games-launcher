@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { QuestGame } from "../../../shared/api-client";
 import {
+  AlertIcon,
   OrbIcon,
   RefreshIcon,
   TrashIcon,
@@ -10,17 +11,21 @@ import { Dialog } from "../../../shared/components/Dialog";
 import {
   Button,
   Checkbox,
+  Chip,
   EmptyState,
   Skeleton,
 } from "../../../shared/components/primitives";
 import {
+  useAddQuestToLibrary,
   useClaimQuest,
   useClearQuestQueue,
   useConnectDiscord,
   useDisableSilentMode,
   useEnableSilentMode,
+  useOpenInDiscord,
   useQuests,
   useSilentMode,
+  useStartCatalogueQuest,
   useStartDiscord,
   useSkipQuestWatch,
   useStartQuest,
@@ -32,7 +37,7 @@ import { useUiStore } from "../../../shared/store/ui-store";
 import { NO_QUESTS, isQueuable, matchesReward, sortQuests } from "../lib/filters";
 import type { KindFilter, RewardFilter, Sort } from "../lib/filters";
 import { useQuestSelection } from "../hooks/useQuestSelection";
-import { QuestConnectPanel } from "./QuestConnectPanel";
+import { CatalogueQuestPanel } from "./CatalogueQuestPanel";
 import { QuestRow } from "./QuestRow";
 import { QuestToolbar } from "./QuestToolbar";
 
@@ -42,21 +47,27 @@ export function QuestsPage() {
   useRefreshOnMount(refresh);
   const connect = useConnectDiscord();
   const startDiscord = useStartDiscord();
+  const openInDiscord = useOpenInDiscord();
   const { data: silent } = useSilentMode();
   const enableSilent = useEnableSilentMode();
   const disableSilent = useDisableSilentMode();
   const startQuest = useStartQuest();
+  const addQuestToLibrary = useAddQuestToLibrary();
+  const startCatalogueQuest = useStartCatalogueQuest();
   const stopQuest = useStopQuest();
   const claimQuest = useClaimQuest();
   const startQueue = useStartQuestQueue();
   const clearQueue = useClearQuestQueue();
   const skipWatch = useSkipQuestWatch();
+  const setPage = useUiStore((state) => state.setPage);
   const showFinished = useUiStore((state) => state.showFinished);
   const setShowFinished = useUiStore((state) => state.setShowFinished);
   const [kind, setKind] = useState<KindFilter>("all");
   const [reward, setReward] = useState<RewardFilter>("all");
   const [sort, setSort] = useState<Sort>("suggested");
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [addingId, setAddingId] = useState<string | null>(null);
+  const [startingGameId, setStartingGameId] = useState<string | null>(null);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
 
   const quests = data?.quests ?? NO_QUESTS;
@@ -105,6 +116,8 @@ export function QuestsPage() {
   } = useQuestSelection(runnable, visible);
 
   const connected = Boolean(data?.connected);
+  const effectiveMethod = data?.effective_method ?? (connected ? "heartbeat" : "dummy");
+  const suspendedUntil = data?.suspended_until ?? null;
 
   const subtitle = connected
     ? [
@@ -116,7 +129,13 @@ export function QuestsPage() {
       ]
         .filter(Boolean)
         .join(" · ")
-    : "Waiting for the Discord client";
+    : [
+        "Dummy exe mode",
+        counts.running ? counts.running + " running" : null,
+        queueIds.length ? queueIds.length + " queued" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
 
   const withPending = (quest: QuestGame, action: () => void) => {
     setPendingId(quest.id);
@@ -130,6 +149,16 @@ export function QuestsPage() {
         subtitle={subtitle}
         actions={
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage("settings")}
+              title="Change quest runner mode in Settings"
+              className="rounded-[4px] transition-opacity hover:opacity-85"
+            >
+              <Chip tone={effectiveMethod === "dummy" ? "accent" : "neutral"}>
+                {effectiveMethod === "dummy" ? "Dummy exe mode" : "Patched mode"}
+              </Chip>
+            </button>
             {typeof data?.orbs === "number" ? (
               <span
                 className="inline-flex items-center gap-1.5 rounded-[4px] bg-white/[0.05] px-2 py-1 text-[12px] font-semibold tabular-nums text-[#f5c451]"
@@ -161,23 +190,49 @@ export function QuestsPage() {
             ))}
           </div>
         ) : (
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <QuestConnectPanel
-              status={data?.status}
-              silent={silent}
-              error={isError ? "The backend did not answer." : (data?.error ?? null)}
-              connecting={connect.isPending}
-              starting={startDiscord.isPending}
-              disabling={disableSilent.isPending}
-              onConnect={() => connect.mutate()}
-              onStartDiscord={() => startDiscord.mutate()}
-              onRefresh={() => void refetch()}
-              onDisableSilent={() => setConfirmRemoval(true)}
-            />
-          </div>
+          <CatalogueQuestPanel
+            status={data?.status}
+            silent={silent}
+            error={isError ? "The backend did not answer." : (data?.error ?? null)}
+            activeQuests={quests}
+            connecting={connect.isPending}
+            starting={startDiscord.isPending}
+            disabling={disableSilent.isPending}
+            startingGameId={startingGameId}
+            stoppingQuestId={pendingId}
+            onConnect={() => connect.mutate()}
+            onStartDiscord={() => startDiscord.mutate()}
+            onOpenDiscordQuests={() => openInDiscord.mutate("")}
+            onDisableSilent={() => setConfirmRemoval(true)}
+            onStartCatalogueQuest={(gameId, targetMinutes) => {
+              setStartingGameId(gameId);
+              startCatalogueQuest.mutate(
+                { gameId, targetMinutes },
+                { onSettled: () => setStartingGameId(null) },
+              );
+            }}
+            onStopQuest={(questId) => {
+              setPendingId(questId);
+              stopQuest.mutate(questId, {
+                onSettled: () => setPendingId(null),
+              });
+            }}
+          />
         )
       ) : (
         <>
+          {suspendedUntil ? (
+            <div className="flex items-start gap-2 border-b border-warning/30 bg-warning/10 px-5 py-2.5 text-[12px] leading-[18px] text-[#f5c451]">
+              <span className="pt-0.5">
+                <AlertIcon size={14} />
+              </span>
+              <span className="min-w-0 flex-1">
+                Discord currently flags quest access as restricted on this account
+                ({suspendedUntil}). Patched heartbeat runs are paused to avoid
+                sending more requests.
+              </span>
+            </div>
+          ) : null}
           <QuestToolbar
             kind={kind}
             onKind={setKind}
@@ -314,6 +369,7 @@ export function QuestsPage() {
                   selectable={isQueuable(quest)}
                   watching={queue?.watching === quest.id}
                   busy={pendingId === quest.id}
+                  addingToLibrary={addingId === quest.id}
                   onSelect={(next) => toggleSelected(quest.id, next)}
                   onStart={() =>
                     withPending(quest, () =>
@@ -337,6 +393,12 @@ export function QuestsPage() {
                       }),
                     )
                   }
+                  onAddToLibrary={() => {
+                    setAddingId(quest.id);
+                    addQuestToLibrary.mutate(quest.id, {
+                      onSettled: () => setAddingId(null),
+                    });
+                  }}
                 />
               ))
             )}

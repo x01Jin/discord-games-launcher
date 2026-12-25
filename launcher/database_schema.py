@@ -98,6 +98,7 @@ class SchemaMixin:
                 self.db_path.unlink()
 
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS games_cache (
                     id INTEGER PRIMARY KEY,

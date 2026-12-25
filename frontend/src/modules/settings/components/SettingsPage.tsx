@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Dialog } from "../../../shared/components/Dialog";
 import { PageHeader } from "../../../shared/components/PageHeader";
 import { QuestRunPanel } from "./QuestRunPanel";
 import { LauncherRow, Panel, Row } from "./SettingsPrimitives";
+import { UpdatesPanel } from "./UpdatesPanel";
 import { Button, StatusDot } from "../../../shared/components/primitives";
 import {
   RefreshIcon,
@@ -12,21 +13,51 @@ import {
 import {
   useDisableSilentMode,
   useEnableSilentMode,
+  useQuestPrefs,
   useQuestStatus,
   useQuests,
   useSetQuestPrefs,
   useSilentMode,
 } from "../../../shared/hooks/useQuests";
+import { useRefresh } from "../../../shared/hooks/useRefresh";
+import {
+  useAppInfo,
+  useInstallUpdate,
+  useUpdateProgress,
+  useUpdateStatus,
+} from "../../../shared/hooks/useUpdates";
 
 export function SettingsPage() {
   const silent = useSilentMode();
   const status = useQuestStatus();
   const quests = useQuests();
-  const { refetch: refetchQuests, isFetching: questsFetching } = quests;
+  const prefsQuery = useQuestPrefs();
+  const appInfo = useAppInfo();
+  const updateStatus = useUpdateStatus();
+  const updateProgress = useUpdateProgress();
+  const installUpdate = useInstallUpdate();
+
+  const { refetch: refetchSilent } = silent;
+  const { refetch: refetchQuests } = quests;
+  const { refetch: refetchPrefs } = prefsQuery;
+  const { checkNow: checkUpdates } = updateStatus;
+
+  const refreshAll = useCallback(async () => {
+    await Promise.allSettled([
+      refetchSilent(),
+      refetchPrefs(),
+      refetchQuests(),
+      checkUpdates(),
+    ]);
+  }, [refetchSilent, refetchPrefs, refetchQuests, checkUpdates]);
+
+  const { busy: refreshing, refresh } = useRefresh(refreshAll);
+
   const enable = useEnableSilentMode();
   const disable = useDisableSilentMode();
   const setPrefs = useSetQuestPrefs();
-  const prefs = quests.data?.prefs;
+  const prefs = prefsQuery.data ?? quests.data?.prefs;
+  const connected = Boolean(quests.data?.connected);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [tailDraft, setTailDraft] = useState<string | null>(null);
 
@@ -56,7 +87,7 @@ export function SettingsPage() {
     : status.connected
       ? `Port ${status.debug_port}`
       : status.running
-        ? "Running without it"
+        ? "Running without it (Dummy exe mode active)"
         : "Discord is closed";
 
   const stateTone = allPatched ? "success" : patched === 0 ? "neutral" : "warning";
@@ -70,17 +101,14 @@ export function SettingsPage() {
     <section aria-label="Settings" className="flex h-full min-h-0 flex-col">
       <PageHeader
         title="Settings"
-        subtitle="What the app changes and how to undo it."
+        subtitle="Quest runner mode, app updates, and the Discord launch patch."
         actions={
           <Button
             size="sm"
             variant="ghost"
-            busy={questsFetching}
+            busy={refreshing}
             icon={<RefreshIcon size={13} />}
-            onClick={() => {
-              void silent.refetch();
-              void refetchQuests();
-            }}
+            onClick={() => void refresh()}
           >
             Refresh
           </Button>
@@ -91,7 +119,7 @@ export function SettingsPage() {
         <div className="mx-auto flex w-full max-w-[880px] flex-col gap-3 px-5 py-5">
           <Panel
             title="Discord client"
-            description="Quests are read from the running client over loopback."
+            description="Patching opens a local loopback endpoint so quests can be read automatically. Without the patch, quests still run through Dummy exe mode."
           >
             <Row label="Client">{clientLine}</Row>
             <Row label="Endpoint">{endpointLine}</Row>
@@ -99,10 +127,21 @@ export function SettingsPage() {
 
           <QuestRunPanel
             prefs={prefs}
+            connected={connected}
             onPrefs={(values) => setPrefs.mutate(values)}
             tailDraft={tailDraft}
             onTailDraft={setTailDraft}
             onCommitTail={commitTail}
+          />
+
+          <UpdatesPanel
+            info={appInfo.data}
+            status={updateStatus.data}
+            progress={updateProgress.data}
+            checking={updateStatus.isFetching}
+            installing={installUpdate.isPending}
+            onCheck={() => void updateStatus.checkNow()}
+            onInstall={() => installUpdate.mutate()}
           />
 
           <Panel
@@ -193,8 +232,8 @@ export function SettingsPage() {
             to the previous command line.
             <br />
             {status?.running
-              ? "Discord restarts now without the endpoint, so the endpoint is gone immediately and this page cannot read quests until the patch is turned on again."
-              : "Discord starts normally again, and this page cannot read quests until the patch is turned on again."}
+              ? "Discord restarts now without the endpoint. Quests fall back to Dummy exe mode until you turn the patch back on."
+              : "Discord starts normally again. Quests fall back to Dummy exe mode until you turn the patch back on."}
           </>
         }
         footer={

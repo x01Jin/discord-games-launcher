@@ -169,6 +169,18 @@ export function useRemoveFromQuestQueue() {
   });
 }
 
+export function useQuestPrefs() {
+  return useQuery({
+    queryKey: ["quest-prefs"],
+    queryFn: async () => {
+      const result = await bridge.get_quest_prefs();
+      return result.prefs;
+    },
+    staleTime: 5_000,
+    retry: 0,
+  });
+}
+
 export function useSetQuestPrefs() {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
@@ -176,10 +188,42 @@ export function useSetQuestPrefs() {
   return useMutation({
     mutationFn: (values: Partial<QuestPrefs>) => bridge.set_quest_prefs(values),
     onSuccess: (result) => {
+      if (result.ok) {
+        queryClient.setQueryData<QuestPrefs>(["quest-prefs"], result.prefs);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["quest-prefs"] });
       void queryClient.invalidateQueries({ queryKey: ["quests"] });
       if (!result.ok) pushToast(result.message ?? "Could not save that.", "error");
     },
     onError: () => pushToast("Could not save that setting.", "error"),
+  });
+}
+
+export function useAddQuestToLibrary() {
+  return useQuestMutation((questId) => bridge.add_quest_to_library(questId));
+}
+
+export function useStartCatalogueQuest() {
+  const queryClient = useQueryClient();
+  const pushToast = useUiStore((state) => state.pushToast);
+
+  return useMutation({
+    mutationFn: ({
+      gameId,
+      targetMinutes,
+    }: {
+      gameId: string;
+      targetMinutes: number;
+    }) => bridge.start_catalogue_quest(gameId, targetMinutes),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ["quests"] });
+      void queryClient.invalidateQueries({ queryKey: ["library"] });
+      void queryClient.invalidateQueries({ queryKey: ["catalogue"] });
+      void queryClient.invalidateQueries({ queryKey: ["stats"] });
+      pushToast(result.message, result.ok ? "success" : "error");
+    },
+    onError: () =>
+      pushToast("The backend did not answer. Try again.", "error"),
   });
 }
 

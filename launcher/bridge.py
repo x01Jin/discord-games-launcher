@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import threading
 import webbrowser
 from collections.abc import Callable
 from typing import Any
@@ -16,6 +17,7 @@ class Bridge:
         self.game_manager = game_manager
         self.quest_service = quest_service
         self.push: Callable[[dict[str, Any]], None] | None = None
+        self.on_restart_requested: Callable[[], None] | None = None
         if quest_service is not None:
             quest_service.on_change = lambda: self._emit({"type": "quests_changed"})
 
@@ -70,6 +72,31 @@ class Bridge:
 
     def check_for_update(self, force: bool = False) -> dict[str, Any]:
         return updates.check(force=bool(force))
+
+    def get_update_state(self) -> dict[str, Any]:
+        return updates.get_update_state()
+
+    def install_update(self) -> dict[str, Any]:
+        def _progress(state: dict[str, Any]) -> None:
+            self._emit({"type": "update_progress", **state})
+
+        try:
+            downloaded = updates.download_update(on_progress=_progress)
+            applied = updates.apply_update(downloaded["path"])
+        except updates.UpdateError as e:
+            return {"ok": False, "message": str(e)}
+        except OSError as e:
+            return {"ok": False, "message": f"Update failed: {e}"}
+
+        if self.on_restart_requested is not None:
+            callback = self.on_restart_requested
+            threading.Timer(0.25, callback).start()
+        return {
+            "ok": True,
+            "version": downloaded["version"],
+            "verified": downloaded["verified"],
+            "message": applied["message"],
+        }
 
     def open_project_page(self, target: str = "repo") -> dict[str, Any]:
         url = updates.RELEASES_URL if target == "latest" else updates.REPO_URL
@@ -463,6 +490,47 @@ class Bridge:
         except (DiscordNativeError, sqlite3.Error, OSError, ValueError) as e:
             return {"ok": False, "message": f"Failed to start quest: {e}"}
         self._emit({"type": "library_changed"})
+        return {"ok": ok, "message": message}
+
+    def add_quest_to_library(self, quest_id: str) -> dict[str, Any]:
+        if self.quest_service is None:
+            return {
+                "ok": False,
+                "message": "Quest support is unavailable in this build.",
+            }
+        if not isinstance(quest_id, str) or not quest_id.strip():
+            return {"ok": False, "message": "Invalid quest id"}
+        try:
+            ok, message = self.quest_service.add_quest_to_library(quest_id.strip())
+        except (DiscordNativeError, sqlite3.Error, OSError, ValueError) as e:
+            return {"ok": False, "message": f"Failed to add quest game: {e}"}
+        if ok:
+            self._emit({"type": "library_changed"})
+        return {"ok": ok, "message": message}
+
+    def start_catalogue_quest(
+        self, game_id: int | str, target_minutes: int = 15
+    ) -> dict[str, Any]:
+        if self.quest_service is None:
+            return {
+                "ok": False,
+                "message": "Quest support is unavailable in this build.",
+            }
+        parsed = self._parse_game_id(game_id)
+        if parsed is None:
+            return {"ok": False, "message": "Invalid game id"}
+        try:
+            minutes = int(target_minutes)
+        except (TypeError, ValueError):
+            minutes = 15
+        try:
+            ok, message = self.quest_service.start_catalogue_quest(
+                parsed, target_minutes=minutes
+            )
+        except (GameManagerError, sqlite3.Error, OSError, ValueError) as e:
+            return {"ok": False, "message": f"Failed to start quest: {e}"}
+        if ok:
+            self._emit({"type": "library_changed"})
         return {"ok": ok, "message": message}
 
     def accept_quest(self, quest_id: str) -> dict[str, Any]:

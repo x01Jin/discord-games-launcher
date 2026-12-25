@@ -30,8 +30,9 @@ class Database(SchemaMixin):
 
     @contextmanager
     def _connect(self):
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 15000")
         try:
             yield conn
             conn.commit()
@@ -197,7 +198,8 @@ class Database(SchemaMixin):
     def search_games(
         self, query: str, limit: int = 100, win32_only: bool = True
     ) -> list["Game"]:
-        conditions = ["name LIKE ?"]
+        pattern = f"%{query}%"
+        conditions = ["(name LIKE ? OR executables LIKE ?)"]
         if win32_only:
             conditions.append(_WIN32_PREDICATE)
         where = " AND ".join(conditions)
@@ -205,9 +207,9 @@ class Database(SchemaMixin):
             rows = conn.execute(
                 f"""SELECT * FROM games_cache
                     WHERE {where}
-                    ORDER BY name
+                    ORDER BY CASE WHEN name LIKE ? THEN 0 ELSE 1 END, name
                     LIMIT ?""",
-                (f"%{query}%", max(1, int(limit))),
+                (pattern, pattern, pattern, max(1, int(limit))),
             ).fetchall()
             return [self._row_to_game(row) for row in rows]
 

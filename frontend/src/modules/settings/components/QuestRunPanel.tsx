@@ -4,29 +4,84 @@ import { Panel } from "./SettingsPrimitives";
 
 export function QuestRunPanel({
   prefs,
+  connected,
   onPrefs,
   tailDraft,
   onTailDraft,
   onCommitTail,
 }: {
   prefs: QuestPrefs | undefined;
+  connected: boolean;
   onPrefs: (values: Partial<QuestPrefs>) => void;
   tailDraft: string | null;
   onTailDraft: (value: string) => void;
   onCommitTail: () => void;
 }) {
+  const method = prefs?.quest_method ?? "heartbeat";
+  const effectiveDummy = !connected || method === "dummy";
+
   return (
     <Panel
       title="Quest runs"
-      description="Choose whether a running quest shows the game on your Discord profile or stays private."
+      description="Choose how play quests run, how they appear on Discord, and how queued quests are spaced out."
     >
       <div className="flex items-center justify-between gap-4 border-t border-line/70 py-2 first:border-t-0">
         <div className="min-w-0 flex-1">
+          <p className="text-[12px] text-muted">Quest method</p>
+          <p className="mt-0.5 text-[12px] leading-[18px] text-subtle">
+            Patched (Heartbeat) credits quests through Discord&apos;s local
+            endpoint without launching an exe. Dummy exe (Library) adds the
+            quest game to your Library, places a dummy exe at the expected game
+            path, and runs it so Discord detects the game normally.
+          </p>
+          {!connected ? (
+            <p className="mt-1 text-[11px] leading-[16px] text-warning">
+              Discord is not patched right now, so quests default to Dummy exe
+              mode automatically.
+            </p>
+          ) : null}
+        </div>
+        <div
+          role="group"
+          aria-label="Quest method"
+          className="flex shrink-0 overflow-hidden rounded-[4px] border border-line-strong"
+        >
+          {(
+            [
+              ["heartbeat", "Patched"],
+              ["dummy", "Dummy exe"],
+            ] as const
+          ).map(([value, label]) => {
+            const active = method === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  if (!active) onPrefs({ quest_method: value });
+                }}
+                className={
+                  "h-7 px-2.5 text-[12px] transition-colors " +
+                  (active
+                    ? "bg-active text-ink"
+                    : "text-muted hover:bg-hover hover:text-ink")
+                }
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-4 border-t border-line/70 py-2">
+        <div className="min-w-0 flex-1">
           <p className="text-[12px] text-muted">Play activity</p>
           <p className="mt-0.5 text-[12px] leading-[18px] text-subtle">
-            Show activity puts the game on your Discord profile while the quest
-            runs. Private runs earn the same time and show nothing. Neither
-            launches a game.
+            {effectiveDummy
+              ? "Applies to Patched (Heartbeat) runs. Dummy exe runs are detected by Discord as a normal game process, so they follow Discord's own Activity Privacy setting."
+              : "Show activity puts the game on your Discord profile while the quest runs. Private runs earn the same time and show nothing."}
           </p>
         </div>
         <div
@@ -62,6 +117,7 @@ export function QuestRunPanel({
           })}
         </div>
       </div>
+
       <div className="flex items-center justify-between gap-4 border-t border-line/70 py-2">
         <div className="min-w-0 flex-1">
           <p className="text-[12px] text-muted">Pause between quests</p>
@@ -87,14 +143,13 @@ export function QuestRunPanel({
           <span className="text-[12px] text-subtle">min</span>
         </label>
       </div>
+
       <div className="flex items-center justify-between gap-4 border-t border-line/70 py-2">
         <div className="min-w-0 flex-1">
           <p className="text-[12px] text-muted">Test mode</p>
           <p className="mt-0.5 text-[12px] leading-[18px] text-subtle">
-            Runs a quest only far enough to prove enrolment, crediting and
-            progress work, then stops it. Nothing is claimed and the quest stays
-            unfinished, so it can be run again. Video quests stop after three
-            progress posts, game quests after two credited beats.
+            Stops a quest once enrolment and progress are confirmed. Nothing is
+            claimed and the quest stays unfinished so it can be run again.
           </p>
         </div>
         <Switch

@@ -390,7 +390,9 @@ def test_start_game_direct():
 
         db = Database(tmpdir / "test.db")
         api = DiscordAPIClient(db, tmpdir / "cache")
-        dummy_gen = DummyGenerator(tmpdir / "games")
+        template = tmpdir / "DummyGame.exe"
+        template.write_bytes(b"fake-exe")
+        dummy_gen = DummyGenerator(tmpdir / "games", template_exe_path=template)
         process_mgr = ProcessManager(db, dummy_gen)
         game_mgr = GameManager(db, api, dummy_gen, process_mgr)
         _seed_library_game(game_mgr, tmpdir)
@@ -436,7 +438,9 @@ def test_start_game_records_failure():
 
         db = Database(tmpdir / "test.db")
         api = DiscordAPIClient(db, tmpdir / "cache")
-        dummy_gen = DummyGenerator(tmpdir / "games")
+        template = tmpdir / "DummyGame.exe"
+        template.write_bytes(b"fake-exe")
+        dummy_gen = DummyGenerator(tmpdir / "games", template_exe_path=template)
         process_mgr = ProcessManager(db, dummy_gen)
         game_mgr = GameManager(db, api, dummy_gen, process_mgr)
         _seed_library_game(game_mgr, tmpdir)

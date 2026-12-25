@@ -86,6 +86,19 @@ def test_process_name_normalization():
     print("  PASSED")
 
 
+def test_dummy_path_traversal_is_contained():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        template = tmp / "DummyGame.exe"
+        template.write_bytes(b"MZ")
+        gen = DummyGenerator(tmp / "games", template_exe_path=template)
+
+        exe_path, _actual = gen.ensure_dummy_for_game(42, "../../escaped.exe")
+        assert exe_path.resolve().parent == (tmp / "games" / "42").resolve()
+        assert exe_path.name == "escaped.exe"
+        assert exe_path.is_file()
+
+
 def test_dummy_path_methods():
     print("Testing dummy path methods...")
 
