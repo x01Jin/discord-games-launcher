@@ -8,9 +8,10 @@ from launcher.database import Database
 
 DISCORD_API_BASE = "https://discord.com/api"
 STABLE_API_VERSION = "v10"
-API_VERSION_CANDIDATES: tuple[str, ...] = (STABLE_API_VERSION,)
+API_VERSION_CANDIDATES: tuple[str, ...] = (STABLE_API_VERSION, "v9")
 DETECTABLE_PATH = "applications/detectable"
 PROBE_TIMEOUT = 10.0
+CATALOGUE_REFRESH_SECONDS = 60 * 60
 
 DISCORD_API_URL = f"{DISCORD_API_BASE}/{STABLE_API_VERSION}/{DETECTABLE_PATH}"
 DISCORD_CDN_URL = "https://cdn.discordapp.com/app-icons"
@@ -40,12 +41,23 @@ class DiscordAPIClient:
         self.icons_dir.mkdir(parents=True, exist_ok=True)
         self.last_fetch_version: str | None = None
 
-    def sync_cache(self, force: bool = False) -> tuple[bool, int, int]:
-        if not force and not self.db.needs_sync():
-            stats = self.db.get_cache_stats()
+    def sync_cache(
+        self, force: bool = False, check_remote: bool = False
+    ) -> tuple[bool, int, int]:
+        stats = self.db.get_cache_stats()
+        has_cache = stats["cached_games"] > 0
+
+        if not force and not check_remote and not self.db.needs_sync():
             return False, stats["cached_games"], 0
 
-        games, skipped = self._fetch_all_games_cascade()
+        use_conditional = has_cache and (check_remote or not force)
+        games, skipped, not_modified = self._fetch_all_games_cascade_conditional(
+            use_conditional=use_conditional
+        )
+        if not_modified:
+            self.db.set_last_sync(datetime.now(timezone.utc))
+            return False, stats["cached_games"], 0
+
         saved_skipped = self.db.save_games(games)
         self.db.set_last_sync(datetime.now(timezone.utc))
         return True, len(games), skipped + saved_skipped
@@ -62,35 +74,104 @@ class DiscordAPIClient:
             )
         return versions
 
+    def _conditional_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        try:
+            etag = self.db.get_metadata_value("catalogue_etag")
+            last_mod = self.db.get_metadata_value("catalogue_last_modified")
+        except Exception:
+            return headers
+        if etag:
+            headers["If-None-Match"] = etag
+        elif last_mod:
+            headers["If-Modified-Since"] = last_mod
+        return headers
+
+    def _store_validators(self, etag: str | None, last_modified: str | None) -> None:
+        try:
+            if etag:
+                self.db.set_metadata_value("catalogue_etag", etag)
+            if last_modified:
+                self.db.set_metadata_value("catalogue_last_modified", last_modified)
+        except Exception:
+            if self.logger:
+                self.logger.warning("Could not persist catalogue ETag metadata")
+
     def _fetch_all_games_cascade(self) -> tuple[list[dict[str, Any]], int]:
+        games, skipped, _not_modified = self._fetch_all_games_cascade_conditional(
+            use_conditional=False
+        )
+        return games, skipped
+
+    def _fetch_all_games_cascade_conditional(
+        self, use_conditional: bool = False
+    ) -> tuple[list[dict[str, Any]], int, bool]:
         errors: list[str] = []
         versions = self._ordered_versions()
+        cond_headers = self._conditional_headers() if use_conditional else {}
         for index, version in enumerate(versions):
             timeout = self.timeout if index == 0 else PROBE_TIMEOUT
             try:
-                payload = self._fetch_version(version, timeout)
+                payload, etag, last_mod, not_modified = self._fetch_version_conditional(
+                    version, timeout, headers=cond_headers
+                )
             except DiscordAPIError as e:
                 errors.append(f"{version}: {e}")
                 continue
-            games, skipped, missing = self.sanitize_games(payload)
-            self._report_drift(version, len(games), skipped, missing)
             self.last_fetch_version = version
             try:
                 self.db.set_metadata_value("last_working_api_version", version)
             except Exception:
                 if self.logger:
                     self.logger.warning("Could not persist last working API version")
-            return games, skipped
+            if not_modified:
+                return [], 0, True
+            games, skipped, missing = self.sanitize_games(payload)
+            self._report_drift(version, len(games), skipped, missing)
+            self._store_validators(etag, last_mod)
+            return games, skipped, False
         raise DiscordAPIError(
             "All Discord API versions failed (" + "; ".join(errors) + ")"
         )
 
     def _fetch_version(self, version: str, timeout: float) -> Any:
+        payload, _etag, _last_mod, _not_modified = self._fetch_version_conditional(
+            version, timeout, headers=None
+        )
+        return payload
+
+    def _fetch_version_conditional(
+        self,
+        version: str,
+        timeout: float,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[Any, str | None, str | None, bool]:
         try:
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(detectable_url(version))
+            with httpx.Client(http2=True, timeout=timeout) as client:
+                if headers:
+                    response = client.get(detectable_url(version), headers=headers)
+                else:
+                    response = client.get(detectable_url(version))
+                if getattr(response, "status_code", None) == 304:
+                    return None, None, None, True
                 response.raise_for_status()
-                return response.json()
+                resp_headers = getattr(response, "headers", None)
+                etag = (
+                    resp_headers.get("etag")
+                    if hasattr(resp_headers, "get")
+                    else None
+                )
+                last_mod = (
+                    resp_headers.get("last-modified")
+                    if hasattr(resp_headers, "get")
+                    else None
+                )
+                return (
+                    response.json(),
+                    etag if isinstance(etag, str) else None,
+                    last_mod if isinstance(last_mod, str) else None,
+                    False,
+                )
         except httpx.TimeoutException:
             raise DiscordAPIError("Request timed out")
         except httpx.HTTPStatusError as e:

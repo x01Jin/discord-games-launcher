@@ -1510,12 +1510,17 @@ def test_dummy_mode_adds_detected_quest_game_to_library_and_runs_dummy(
     assert started[0][1].name == "testgame.exe"
     assert started[0][1].is_file()
 
-    # Discord credits progress naturally; monitor detects completion and stops dummy.
+    # Discord credits progress naturally; monitor detects completion and holds dummy during tail.
     native.payload["quests"][0]["progress"] = 900
     native.payload["quests"][0]["completedAt"] = "2026-01-01T00:15:00+00:00"
     service._monitor_tick(service._beat_next + 0.1)
 
     assert service._playing is None
+    assert stopped == []
+    assert service._play_ready_at > time.monotonic()
+
+    # Once the randomized tail ends, the dummy process stops cleanly.
+    service._monitor_tick(service._play_ready_at + 0.5)
     assert stopped == [100]
     assert native.heartbeats == []
 
@@ -1572,9 +1577,11 @@ def test_catalogue_quest_works_when_discord_is_unpatched(
     assert listing["quests"][0]["state"] == "running"
     assert listing["quests"][0]["run_via"] == "dummy"
 
-    # Timer reaches 15 min -> stops dummy process automatically.
+    # Timer reaches 15 min -> enters session tail, then stops dummy process after tail.
     service._monitor_tick(service._playing_at + 901.0)
     assert service._playing is None
+    assert stopped == []
+    service._monitor_tick(service._play_ready_at + 0.5)
     assert stopped == [100]
 
 
@@ -1591,3 +1598,102 @@ def test_heartbeat_mode_blocks_when_account_quest_access_suspended(
     assert ok is False
     assert "restricted" in message.lower()
     assert native.heartbeats == []
+
+
+def test_quest_rng_ranges_and_windows_pids():
+    import random
+
+    from launcher.quests.rng import QuestRng
+
+    rng = QuestRng(random.Random(1337))
+    for _ in range(50):
+        tail = rng.play_tail_seconds(2)
+        assert 48.0 <= tail <= 120.0
+        assert rng.play_tail_seconds(0) == 0.0
+        chance = rng.video_pause_chance()
+        assert 0.05 <= chance <= 0.10
+        pause = rng.video_pause_duration()
+        assert 1.0 <= pause <= 10.999
+        step = rng.video_step_delay()
+        assert 7.0 <= step <= 9.5
+        beat = rng.play_beat_delay(20.0)
+        assert 19.15 <= beat <= 21.65
+        pid = rng.windows_pid()
+        assert 4096 <= pid < 65532 and pid % 4 == 0
+
+
+def test_completed_play_quest_keeps_presence_alive_during_tail_with_no_extra_heartbeats(
+    game_manager, cached_game, tmp_path
+):
+    native = FakeNative(payload=payload(quest("1", app_id="100", target=100)))
+    path = tmp_path / "tail.json"
+    path.write_text(
+        json.dumps({"run_mode": "activity", "play_session_tail_min": 2}),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+    service.start_quest("1")
+    assert native.game_clears == 0
+    beats_before = len(native.heartbeats)
+
+    native.credited["1"] = 100
+    service._monitor_tick(service._beat_next + 0.1)
+
+    # Quest finished: no more heartbeats, but presence stays active during 40%-100% tail.
+    assert service._playing is None
+    assert len(native.heartbeats) == beats_before + 1
+    assert native.game_clears == 0
+    remaining = service._play_ready_at - time.monotonic()
+    assert 47.0 <= remaining <= 121.0
+
+    # Advancing past the tail closes the lingering presence cleanly without extra heartbeats.
+    service._monitor_tick(service._play_ready_at + 0.5)
+    assert native.game_clears == 1
+    assert len(native.heartbeats) == beats_before + 1
+
+
+def test_video_quest_simulates_random_unfocused_pause_without_advancing_time(
+    game_manager, cached_game
+):
+    from launcher.quests.rng import QuestRng
+
+    class AlwaysPauseRng(QuestRng):
+        def should_pause_video(self, chance: float) -> bool:
+            return True
+
+        def video_pause_duration(self) -> float:
+            return 4.321
+
+    native = FakeNative(payload=payload(quest("2", kind="watch", target=180, progress=10)))
+    service = QuestService(
+        game_manager,
+        native=native,
+        prefs_path=Path(tempfile.mkdtemp(prefix="dcgl-prefs-")) / "settings.json",
+        monitor=False,
+        activity=FakeRpc(),
+        rng=AlwaysPauseRng(),
+    )
+    service.start_queue(["2"])
+
+    # First post succeeds normally (_watch_posts == 0 -> no pause on first tick).
+    t1 = service._watch_next + 0.1
+    service._monitor_tick(t1)
+    assert len(native.progress_posts) == 1
+    seconds_after_first = service._watch_seconds
+
+    # Second tick triggers simulated pause for 4.321s; no post, watch_seconds frozen.
+    t2 = service._watch_next + 0.1
+    service._monitor_tick(t2)
+    assert len(native.progress_posts) == 1
+    assert service._watch_paused_until == pytest.approx(t2 + 4.321, abs=0.01)
+    assert service._watch_seconds == seconds_after_first
+
+    # Mid-pause tick does nothing.
+    service._monitor_tick(t2 + 2.0)
+    assert len(native.progress_posts) == 1
+    assert service._watch_seconds == seconds_after_first
+
+    # After pause expires, resumes and resets _watch_last without adding paused seconds.
+    service._monitor_tick(t2 + 5.0)
+    assert service._watch_paused_until == 0.0
+    assert service._watch_seconds == seconds_after_first

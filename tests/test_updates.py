@@ -62,8 +62,8 @@ def test_check_reports_an_available_update_with_assets(monkeypatch):
         updates,
         "_fetch",
         lambda timeout: {
-            "tag_name": "v3.8.0",
-            "html_url": "https://github.com/x01Jin/discord-games-launcher/releases/tag/v3.8.0",
+            "tag_name": "v99.0.0",
+            "html_url": "https://github.com/x01Jin/discord-games-launcher/releases/tag/v99.0.0",
             "body": "Fixes and improvements",
             "published_at": "2026-12-25T00:00:00Z",
             "assets": [
@@ -71,11 +71,11 @@ def test_check_reports_an_available_update_with_assets(monkeypatch):
                     "name": "dcgl.exe",
                     "size": 123456,
                     "digest": f"sha256:{digest}",
-                    "browser_download_url": "https://github.com/x01Jin/discord-games-launcher/releases/download/v3.8.0/dcgl.exe",
+                    "browser_download_url": "https://github.com/x01Jin/discord-games-launcher/releases/download/v99.0.0/dcgl.exe",
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://github.com/x01Jin/discord-games-launcher/releases/download/v3.8.0/SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/x01Jin/discord-games-launcher/releases/download/v99.0.0/SHA256SUMS.txt",
                 },
             ],
         },
@@ -84,9 +84,9 @@ def test_check_reports_an_available_update_with_assets(monkeypatch):
     result = updates.check(force=True)
 
     assert result["update_available"] is True
-    assert result["latest"] == "3.8.0"
+    assert result["latest"] == "99.0.0"
     assert result["version"] == updates.__version__
-    assert result["release_url"].endswith("/v3.8.0")
+    assert result["release_url"].endswith("/v99.0.0")
     assert result["asset_name"] == "dcgl.exe"
     assert result["asset_size"] == 123456
     assert result["sha256"] == digest

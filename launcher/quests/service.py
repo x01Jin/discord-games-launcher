@@ -29,6 +29,7 @@ from .model import (
 from .monitor import MonitorMixin
 from .play import PlayMixin
 from .queue import QueueMixin
+from .rng import QuestRng
 from .watch import WatchMixin
 
 
@@ -43,10 +44,12 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         monitor: bool = True,
         activity: DiscordRpcActivity | None = None,
         notifier=None,
+        rng: QuestRng | None = None,
     ):
         self.manager = game_manager
         self.native = native or DiscordNative(logger=logger)
         self._rpc = activity or DiscordRpcActivity(logger=logger)
+        self._rng = rng or QuestRng()
         self.notifier = notifier
         self.on_change = None
         self.on_progress = None
@@ -87,6 +90,10 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         self._beat_next = 0.0
         self._activity_shown = False
         self._play_ready_at = 0.0
+        self._tail_app: int | None = None
+        self._tail_via: str | None = None
+        self._tail_activity_shown = False
+        self._tail_name = ""
         self._queue: list[str] = []
         self._notified: set[str] = set()
         self._watching: str | None = None
@@ -100,6 +107,9 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         self._watch_last = 0.0
         self._watch_next = 0.0
         self._watch_checked_at = 0.0
+        self._watch_pause_chance = 0.0
+        self._watch_paused_until = 0.0
+        self._watch_pause_count = 0
         self._monitor_enabled = monitor
         self._monitor_thread: threading.Thread | None = None
         self._monitor_stop = threading.Event()
@@ -867,6 +877,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         return quest_prefs.save(values, self.prefs_path)
 
     def shutdown(self) -> None:
+        self._finish_tail()
         with self._run_lock:
             self._live.clear()
             playing = self._playing

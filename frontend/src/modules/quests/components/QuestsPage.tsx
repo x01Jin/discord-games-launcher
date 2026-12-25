@@ -11,7 +11,6 @@ import { Dialog } from "../../../shared/components/Dialog";
 import {
   Button,
   Checkbox,
-  Chip,
   EmptyState,
   Skeleton,
 } from "../../../shared/components/primitives";
@@ -59,7 +58,6 @@ export function QuestsPage() {
   const startQueue = useStartQuestQueue();
   const clearQueue = useClearQuestQueue();
   const skipWatch = useSkipQuestWatch();
-  const setPage = useUiStore((state) => state.setPage);
   const showFinished = useUiStore((state) => state.showFinished);
   const setShowFinished = useUiStore((state) => state.setShowFinished);
   const [kind, setKind] = useState<KindFilter>("all");
@@ -116,7 +114,6 @@ export function QuestsPage() {
   } = useQuestSelection(runnable, visible);
 
   const connected = Boolean(data?.connected);
-  const effectiveMethod = data?.effective_method ?? (connected ? "heartbeat" : "dummy");
   const suspendedUntil = data?.suspended_until ?? null;
 
   const subtitle = connected
@@ -149,18 +146,6 @@ export function QuestsPage() {
         subtitle={subtitle}
         actions={
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPage("settings")}
-              title="Switch between Game simulator and Direct Discord mode in Settings"
-              className="rounded-[4px] transition-opacity hover:opacity-85"
-            >
-              <Chip tone={effectiveMethod === "dummy" ? "accent" : "neutral"}>
-                {effectiveMethod === "dummy"
-                  ? "Game simulator"
-                  : "Direct Discord"}
-              </Chip>
-            </button>
             {typeof data?.orbs === "number" ? (
               <span
                 className="inline-flex items-center gap-1.5 rounded-[4px] bg-white/[0.05] px-2 py-1 text-[12px] font-semibold tabular-nums text-[#f5c451]"

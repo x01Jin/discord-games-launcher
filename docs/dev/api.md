@@ -6,13 +6,19 @@ the detectable game list and downloads game icons.
 ```python
 DISCORD_API_BASE = "https://discord.com/api"
 STABLE_API_VERSION = "v10"
-API_VERSION_CANDIDATES = ("v10",)
+API_VERSION_CANDIDATES = ("v10", "v9")
+CATALOGUE_REFRESH_SECONDS = 60 * 60
 DISCORD_CDN_URL = "https://cdn.discordapp.com/app-icons"
 ```
 
 `applications/detectable` returns every application Discord can show as
-"Playing". The client fetches 20,000+ records, keeps the Windows-executable
-ones, and caches the set in SQLite for seven days.
+"Playing". The client fetches 20,000+ records over HTTP/2, stores the
+`ETag` and `Last-Modified` validators in `cache_metadata`, and revalidates
+silently in the background on startup and every hour (matching Discord's
+1-hour CDN `Cache-Control`). When nothing changed, Discord returns
+`304 Not Modified` in ~50 ms with zero payload downloaded; whenever Discord
+adds new games or updates executable paths, the local SQLite cache updates
+automatically and notifies the UI.
 
 ## Version policy
 

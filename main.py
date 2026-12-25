@@ -13,7 +13,7 @@ from screeninfo import get_monitors
 
 from launcher import __version__ as APP_VERSION
 from launcher import updates
-from launcher.api import DiscordAPIClient
+from launcher.api import CATALOGUE_REFRESH_SECONDS, DiscordAPIClient
 from launcher.bridge import Bridge
 from launcher.database import Database
 from launcher.discord_native import DiscordNative
@@ -274,25 +274,33 @@ def main():
             except Exception:
                 pass
 
-        def _bootstrap_catalogue() -> None:
-            try:
-                stats = game_manager.get_cache_stats()
-                if stats.get("cached_games", 0) > 0:
-                    return
-                synced, count, _skipped = game_manager.sync_games(force=False)
-                if synced and count > 0:
-                    _push({"type": "library_changed"})
-            except Exception as exc:
-                if logger:
-                    logger.warning(f"Initial catalogue sync skipped: {exc}")
+        def _catalogue_sync_loop() -> None:
+            while not closing.is_set():
+                try:
+                    stats = game_manager.get_cache_stats()
+                    empty = stats.get("cached_games", 0) == 0
+                    synced, count, _skipped = game_manager.sync_games(
+                        force=empty, check_remote=True
+                    )
+                    if synced and count > 0:
+                        if logger:
+                            logger.info(
+                                f"Background catalogue sync updated {count:,} games"
+                            )
+                        _push({"type": "library_changed"})
+                except Exception as exc:
+                    if logger:
+                        logger.warning(f"Background catalogue sync skipped: {exc}")
+                if closing.wait(CATALOGUE_REFRESH_SECONDS):
+                    break
 
         bridge.push = _push
         bridge.on_restart_requested = window.destroy
         window.events.closing += lambda *a: closing.set()
         window.events.shown += lambda *a: _apply_native_frame_style(window)
         threading.Thread(
-            target=_bootstrap_catalogue,
-            name="dcgl-initial-sync",
+            target=_catalogue_sync_loop,
+            name="dcgl-catalogue-sync",
             daemon=True,
         ).start()
 

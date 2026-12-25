@@ -107,17 +107,19 @@ export function Sidebar() {
           id: "settings",
           label: "Settings",
           icon: <SettingsIcon size={16} />,
-          hint: "Discord connection and the launch patch",
+          hint: "Quest mode, updates, and Discord connection",
         })}
       </div>
 
-      <div className="shrink-0 px-3 py-2">
+      <div className="shrink-0 px-4 py-2">
         <ProjectLink />
       </div>
 
-      <div className="shrink-0 border-t border-line px-3 py-2.5">
-        <div className="flex items-center gap-2 text-[12px] text-subtle">
-          <DiscordIcon size={14} />
+      <div className="shrink-0 border-t border-line px-4 py-2.5">
+        <div className="flex items-center gap-2.5 text-[12px] text-subtle">
+          <span className="inline-flex w-4 shrink-0 items-center justify-center">
+            <DiscordIcon size={14} />
+          </span>
           <span className="flex-1 truncate">Discord</span>
           {stats.data && stats.data.running_processes > 0 ? (
             <span
@@ -155,9 +157,11 @@ function ProjectLink() {
         }
       }}
       title={title}
-      className="flex w-full items-center gap-2 text-left text-[12px] text-subtle transition-colors hover:text-ink"
+      className="flex w-full items-center gap-2.5 text-left text-[12px] text-subtle transition-colors hover:text-ink"
     >
-      <GithubIcon size={14} />
+      <span className="inline-flex w-4 shrink-0 items-center justify-center">
+        <GithubIcon size={14} />
+      </span>
       <span className="flex-1 truncate">{version ? "v" + version : "GitHub"}</span>
       {available ? (
         <span className="shrink-0 rounded-[3px] bg-warning/15 px-1.5 py-0.5 text-[11px] font-semibold text-warning">
@@ -189,8 +193,10 @@ function ClientState() {
       : status?.hint;
 
   return (
-    <div className="mt-1 flex items-center gap-2 text-[12px] text-subtle">
-      <StatusDot tone={tone} />
+    <div className="mt-1 flex items-center gap-2.5 text-[12px] text-subtle">
+      <span className="inline-flex w-4 shrink-0 items-center justify-center">
+        <StatusDot tone={tone} />
+      </span>
       <span className="truncate" title={hint}>
         {label}
       </span>

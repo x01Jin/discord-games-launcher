@@ -79,16 +79,20 @@ export function CatalogueQuestPanel({
   const [search, setSearch] = useState("");
   const [minutes, setMinutes] = useState<number>(15);
   const debounced = useDebouncedValue(search, 200);
+  const trimmed = debounced.trim();
+  const searching = trimmed.length > 0;
 
-  const catalogue = useCatalogueGames(debounced);
+  const catalogue = useCatalogueGames(trimmed);
   const library = useLibraryGames();
   const syncCatalogue = useSyncCatalogue();
 
   const catalogueGames = useMemo(
-    () => flattenedGames(catalogue.data),
-    [catalogue.data],
+    () => (searching ? flattenedGames(catalogue.data) : []),
+    [searching, catalogue.data],
   );
   const libraryGames = library.data?.games ?? NO_LIBRARY;
+  const catalogueEmpty =
+    !catalogue.isLoading && (catalogue.data?.pages[0]?.total ?? 0) === 0;
 
   const runningByAppId = useMemo(() => {
     const map = new Map<string, QuestGame>();
@@ -104,7 +108,7 @@ export function CatalogueQuestPanel({
 
   const patchAction = running
     ? {
-        label: patched ? "Restart Discord" : "Patch Discord (optional)",
+        label: patched ? "Restart Discord" : "Patch & restart Discord",
         onClick: onConnect,
         busy: connecting,
       }
@@ -114,70 +118,61 @@ export function CatalogueQuestPanel({
         busy: starting,
       };
 
-  const bannerText = notInstalled
-    ? "Discord desktop app was not found on this PC."
+  const title = notInstalled
+    ? "Discord desktop app was not found"
     : !running
       ? patched
-        ? "Discord patch is ready. Start Discord to load quests automatically, or run any game below."
-        : "Discord is closed. Open Discord, accept your quest, and run the game below."
+        ? "Start Discord to list your active quests"
+        : "Connect Discord to auto-list your quests"
       : patched
-        ? "Discord patch is ready. Restart Discord once to load quests automatically, or run any game below."
-        : "Using Game simulator mode (no Discord patch needed). Want automatic quest lists and video quests?";
+        ? "Restart Discord once to finish setup"
+        : "Auto-list your active Discord quests";
 
-  const filtered = debounced.trim().length > 0;
-  const rows = useMemo(() => {
-    if (filtered) {
-      return catalogueGames.slice(0, 60).map((game) => ({
+  const description = notInstalled
+    ? "Install and sign in to the Discord desktop app to complete quests."
+    : patched
+      ? "The launch flag is already in place. Restart Discord once so this page can read your active quests, timers, and rewards automatically."
+      : "Discord only shows your active quests to the signed-in client. Adding the optional launch flag lets this app read your live quest list automatically, and you can still run every quest using Game simulator mode.";
+
+  const searchRows = useMemo(
+    () =>
+      catalogueGames.slice(0, 40).map((game) => ({
         id: game.id,
         name: game.name,
         icon_hash: game.icon_hash,
         process_name: game.win_exes[0] ?? "",
         in_library: game.in_library,
-      }));
-    }
-    const seen = new Set<string>();
-    const combined: {
-      id: string;
-      name: string;
-      icon_hash: string | null;
-      process_name: string;
-      in_library: boolean;
-    }[] = [];
-    for (const game of libraryGames) {
-      seen.add(game.game_id);
-      combined.push({
-        id: game.game_id,
-        name: game.name,
-        icon_hash: game.icon_hash,
-        process_name: game.process_name,
-        in_library: true,
-      });
-    }
-    for (const game of catalogueGames.slice(0, 40)) {
-      if (seen.has(game.id)) continue;
-      combined.push({
-        id: game.id,
-        name: game.name,
-        icon_hash: game.icon_hash,
-        process_name: game.win_exes[0] ?? "",
-        in_library: game.in_library,
-      });
-    }
-    return combined;
-  }, [filtered, catalogueGames, libraryGames]);
+      })),
+    [catalogueGames],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b border-line bg-raised/60 px-5 py-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <DiscordIcon size={16} className="shrink-0 text-[#5865f2]" />
-          <StatusDot tone={running ? "success" : "neutral"} />
-          <p className="min-w-0 flex-1 text-[12px] leading-[18px] text-muted">
-            {bannerText}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
+      <div className="border-b border-line bg-raised/60 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <DiscordIcon size={17} className="shrink-0 text-[#5865f2]" />
+              <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+              <StatusDot tone={running ? "success" : "neutral"} />
+            </div>
+            <p className="mt-1 text-[12px] leading-[18px] text-muted">
+              {description}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {!notInstalled ? (
               <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  busy={patchAction.busy}
+                  icon={<PlayIcon size={10} />}
+                  onClick={patchAction.onClick}
+                  title="Adds the local-only launch flag so your active quests appear automatically (works with Game simulator too)"
+                >
+                  {patchAction.label}
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -185,16 +180,6 @@ export function CatalogueQuestPanel({
                   title="Open Discord's Quests page to accept quests or claim rewards"
                 >
                   Open Discord Quests
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  busy={patchAction.busy}
-                  icon={<PlayIcon size={10} />}
-                  onClick={patchAction.onClick}
-                  title="Optional: enables automatic quest reading, video quests, and in-app claiming"
-                >
-                  {patchAction.label}
                 </Button>
               </>
             ) : null}
@@ -205,7 +190,7 @@ export function CatalogueQuestPanel({
                 busy={disabling}
                 icon={<TrashIcon size={11} />}
                 onClick={onDisableSilent}
-                title="Remove the Discord patch and restore original shortcuts"
+                title="Remove the launch flag and restore original Discord shortcuts"
               >
                 Remove patch
               </Button>
@@ -213,29 +198,8 @@ export function CatalogueQuestPanel({
           </div>
         </div>
 
-        <ol className="mt-2.5 grid grid-cols-3 gap-2 rounded-[6px] border border-line/80 bg-base/45 px-3 py-2 text-[11px] leading-[16px] text-subtle">
-          <li>
-            <span className="font-semibold text-ink">1. Accept in Discord</span>
-            <span className="block">
-              Open Discord Quests and click Accept on the game quest.
-            </span>
-          </li>
-          <li>
-            <span className="font-semibold text-ink">2. Pick game &amp; time</span>
-            <span className="block">
-              Search the quest&apos;s game below (most quests need 15 min).
-            </span>
-          </li>
-          <li>
-            <span className="font-semibold text-ink">3. Click Run quest</span>
-            <span className="block">
-              Adds the game to Library and simulates it so Discord counts time.
-            </span>
-          </li>
-        </ol>
-
         {error && !notInstalled ? (
-          <div className="mt-2 flex items-start gap-2 rounded-[5px] border border-line-strong bg-base/50 px-2.5 py-1.5 text-[12px] text-muted">
+          <div className="mt-3 flex items-start gap-2 rounded-[5px] border border-line-strong bg-base/50 px-2.5 py-1.5 text-[12px] text-muted">
             <span className="pt-0.5 text-warning">
               <AlertIcon size={13} />
             </span>
@@ -251,7 +215,7 @@ export function CatalogueQuestPanel({
               Currently running
             </span>
             <span className="text-[11px] text-subtle">
-              Discord detects the game within ~15 seconds
+              Discord detects the simulated game within ~15 seconds
             </span>
           </div>
           {activeQuests.map((quest) => {
@@ -284,7 +248,7 @@ export function CatalogueQuestPanel({
                   </p>
                   {isRunning ? (
                     quest.target_seconds > 0 ? (
-                      <div className="mt-1.5 flex max-w-[400px] items-center gap-2">
+                      <div className="mt-1.5 flex max-w-[420px] items-center gap-2">
                         <ProgressBar
                           value={quest.progress}
                           tone="accent"
@@ -301,7 +265,7 @@ export function CatalogueQuestPanel({
                     ) : (
                       <p className="mt-1 text-[11px] tabular-nums text-subtle">
                         Elapsed {formatDuration(quest.progress_seconds)} · runs
-                        until you press Stop
+                        until stopped
                       </p>
                     )
                   ) : null}
@@ -321,12 +285,12 @@ export function CatalogueQuestPanel({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-3 border-b border-line bg-base/30 px-5 py-2">
-        <div className="min-w-[240px] max-w-[420px] flex-1">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line bg-base/30 px-5 py-2.5">
+        <div className="min-w-[240px] max-w-[440px] flex-1">
           <SearchField
             value={search}
             onChange={setSearch}
-            placeholder="Search a game by name or .exe file"
+            placeholder="Quick-run a quest game without patching (type name or .exe)"
           />
         </div>
         <div className="flex items-center gap-2">
@@ -360,48 +324,23 @@ export function CatalogueQuestPanel({
       </div>
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        {catalogue.isLoading && rows.length === 0 ? (
-          <div className="space-y-2.5 px-5 py-4">
-            {[0, 1, 2, 3, 4].map((idx) => (
-              <Skeleton key={idx} className="h-11 w-full" />
-            ))}
-          </div>
-        ) : rows.length === 0 ? (
-          <EmptyState
-            title={
-              filtered
-                ? "No games match that search"
-                : "Game list is not loaded yet"
-            }
-            description={
-              filtered
-                ? "Try a shorter name or the game's .exe filename."
-                : "Load Discord's game list once so you can pick any quest game here."
-            }
-            action={
-              filtered ? (
+        {searching ? (
+          catalogue.isLoading && searchRows.length === 0 ? (
+            <div className="space-y-2.5 px-5 py-4">
+              {[0, 1, 2, 3].map((idx) => (
+                <Skeleton key={idx} className="h-11 w-full" />
+              ))}
+            </div>
+          ) : searchRows.length === 0 ? (
+            <EmptyState
+              title="No matching games found"
+              description="Try a shorter game title or its .exe filename."
+              action={
                 <Button onClick={() => setSearch("")}>Clear search</Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  icon={<RefreshIcon size={13} />}
-                  busy={syncCatalogue.isPending}
-                  onClick={() => syncCatalogue.mutate()}
-                >
-                  Load game list
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <>
-            {!filtered && libraryGames.length > 0 ? (
-              <p className="border-b border-line/60 px-5 py-1.5 text-[11px] text-subtle">
-                Your Library games appear first. Clicking Run quest adds any new
-                game to your Library automatically.
-              </p>
-            ) : null}
-            {rows.map((game) => {
+              }
+            />
+          ) : (
+            searchRows.map((game) => {
               const active = runningByAppId.get(game.id);
               const isRunning = active?.state === "running";
               const isQueued = Boolean(active?.queued && !isRunning);
@@ -454,7 +393,7 @@ export function CatalogueQuestPanel({
                         busy={startingGameId === game.id}
                         icon={<PlayIcon size={11} />}
                         onClick={() => onStartCatalogueQuest(game.id, minutes)}
-                        title="Adds this game to your Library and runs the simulated exe at its expected path"
+                        title="Adds this game to Library and simulates it for the chosen duration"
                       >
                         {isQueued ? "Queued" : "Run quest"}
                       </Button>
@@ -462,8 +401,122 @@ export function CatalogueQuestPanel({
                   </div>
                 </div>
               );
-            })}
-          </>
+            })
+          )
+        ) : (
+          <div className="flex flex-col gap-4 px-5 py-5">
+            {catalogueEmpty ? (
+              <div className="flex items-center justify-between gap-3 rounded-[6px] border border-line bg-raised/40 px-4 py-3">
+                <p className="text-[12px] text-muted">
+                  Discord&apos;s game list has not been loaded yet. Load it once
+                  to search quest games here.
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<RefreshIcon size={12} />}
+                  busy={syncCatalogue.isPending}
+                  onClick={() => syncCatalogue.mutate()}
+                >
+                  Load game list
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="rounded-[6px] border border-line bg-raised/30 px-4 py-3">
+              <p className="text-[12px] font-semibold text-ink">
+                Running a quest without patching Discord
+              </p>
+              <ol className="mt-2 grid grid-cols-1 gap-2 text-[12px] leading-[18px] text-subtle md:grid-cols-3">
+                <li>
+                  <span className="font-medium text-muted">1. Accept in Discord</span>
+                  <span className="block">
+                    Click Open Discord Quests above and accept the game quest.
+                  </span>
+                </li>
+                <li>
+                  <span className="font-medium text-muted">2. Search the game</span>
+                  <span className="block">
+                    Type the quest game&apos;s name in the search box above and pick a timer.
+                  </span>
+                </li>
+                <li>
+                  <span className="font-medium text-muted">3. Run quest</span>
+                  <span className="block">
+                    Adds the game to Library and runs its simulated exe until the timer finishes.
+                  </span>
+                </li>
+              </ol>
+            </div>
+
+            {libraryGames.length > 0 ? (
+              <div>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.02em] text-subtle">
+                  Quick-run from your Library
+                </p>
+                <div className="overflow-hidden rounded-[6px] border border-line">
+                  {libraryGames.map((game) => {
+                    const active = runningByAppId.get(game.game_id);
+                    const isRunning = active?.state === "running";
+                    const isQueued = Boolean(active?.queued && !isRunning);
+                    return (
+                      <div
+                        key={game.game_id}
+                        className="flex items-center gap-3 border-t border-line px-4 py-2 transition-colors first:border-t-0 hover:bg-hover"
+                      >
+                        <GameArt
+                          name={game.name}
+                          gameId={game.game_id}
+                          iconHash={game.icon_hash}
+                          size={32}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate-1 text-[13px] font-medium text-ink">
+                              {game.name}
+                            </p>
+                            {isRunning ? (
+                              <Chip tone="success">Running</Chip>
+                            ) : null}
+                            {isQueued ? (
+                              <Chip tone="accent">Queued</Chip>
+                            ) : null}
+                          </div>
+                          <p className="truncate-1 font-mono text-[11px] text-subtle">
+                            {game.process_name}
+                          </p>
+                        </div>
+                        {isRunning && active ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            busy={stoppingQuestId === active.id}
+                            icon={<StopIcon size={11} />}
+                            onClick={() => onStopQuest(active.id)}
+                          >
+                            Stop
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={isQueued}
+                            busy={startingGameId === game.game_id}
+                            icon={<PlayIcon size={10} />}
+                            onClick={() =>
+                              onStartCatalogueQuest(game.game_id, minutes)
+                            }
+                          >
+                            {isQueued ? "Queued" : "Run quest"}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
         )}
       </div>
     </div>

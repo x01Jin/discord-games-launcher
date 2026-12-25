@@ -126,10 +126,12 @@ export function QuestRunPanel({
 
       <div className="flex items-center justify-between gap-4 border-t border-line/70 py-2.5">
         <div className="min-w-0 flex-1">
-          <p className="text-[12px] font-medium text-ink">Pause between quests</p>
+          <p className="text-[12px] font-medium text-ink">Post-quest session tail</p>
           <p className="mt-0.5 text-[12px] leading-[18px] text-subtle">
-            Wait a random time between 10 seconds and this many minutes before
-            starting the next queued quest. Set 0 to start right away.
+            Keeps a finished game&apos;s Playing status (or simulated window)
+            open for a random 40% to 100% of this duration before closing and
+            moving to the next quest, so sessions do not end on the exact target
+            second. Set 0 to stop immediately.
           </p>
         </div>
         <label className="flex shrink-0 items-center gap-1.5">

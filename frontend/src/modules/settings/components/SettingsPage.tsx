@@ -118,7 +118,7 @@ export function SettingsPage() {
       />
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[880px] flex-col gap-3 px-5 py-5">
+        <div className="flex w-full flex-col gap-3 px-5 py-5">
           <QuestRunPanel
             prefs={prefs}
             connected={connected}

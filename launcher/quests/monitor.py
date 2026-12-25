@@ -26,7 +26,12 @@ class MonitorMixin:
     def _monitor_loop(self) -> None:
         while not self._monitor_stop.is_set():
             with self._run_lock:
-                busy = self._watching is not None or self._playing is not None
+                busy = (
+                    self._watching is not None
+                    or self._playing is not None
+                    or getattr(self, "_tail_app", None) is not None
+                    or getattr(self, "_tail_activity_shown", False)
+                )
             self._monitor_wake.wait(1.0 if busy else self.MONITOR_INTERVAL)
             self._monitor_wake.clear()
             if self._monitor_stop.is_set():

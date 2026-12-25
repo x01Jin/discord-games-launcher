@@ -4,6 +4,8 @@ ACTIVITY_EXPRESSION = r"""
   const action = __DCGL_ACTION__;
   const appId = __DCGL_APP_ID__;
   const gameName = __DCGL_GAME_NAME__;
+  const rawExePath = __DCGL_EXE_PATH__;
+  const requestedPid = __DCGL_PID__;
   try {
     const wc = window.webpackChunkdiscord_app;
     if (!wc) throw new Error("Discord's module registry is not reachable");
@@ -81,8 +83,18 @@ ACTIVITY_EXPRESSION = r"""
       }
     }
     const real = state.real;
-    const pid = 40000 + ((Date.now() % 1000) * 4);
-    const exeName = (String(gameName).replace(/[^A-Za-z0-9]+/g, "") || "game") + ".exe";
+    const pid = (typeof requestedPid === "number" && requestedPid > 0)
+      ? requestedPid
+      : (40000 + ((Date.now() % 1000) * 4));
+    const fallbackExe = (String(gameName).replace(/[^A-Za-z0-9]+/g, "") || "game") + ".exe";
+    const relExe = String(rawExePath || "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+/, "")
+      .trim() || fallbackExe;
+    const exeName = relExe.split("/").pop() || fallbackExe;
+    const folder = String(gameName).replace(/[<>:"/\\|?*]+/g, "").trim() || "Game";
+    const lowerRel = relExe.toLowerCase();
+    const winRel = relExe.replace(/\//g, "\\");
     const game = {
       id: appId,
       name: gameName,
@@ -92,9 +104,9 @@ ACTIVITY_EXPRESSION = r"""
       processName: gameName,
       start: Date.now(),
       exeName: exeName,
-      exePath: "c:/program files/" + exeName.toLowerCase(),
-      cmdLine: "C:\\Program Files\\" + exeName,
-      executables: [{ os: "win32", name: exeName, is_launcher: false }],
+      exePath: "c:/program files/" + folder.toLowerCase() + "/" + lowerRel,
+      cmdLine: "C:\\Program Files\\" + folder + "\\" + winRel,
+      executables: [{ os: "win32", name: relExe, is_launcher: false }],
       windowHandle: 0,
       fullscreenType: 0,
       overlay: true,

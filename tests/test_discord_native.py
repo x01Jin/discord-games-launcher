@@ -640,3 +640,26 @@ def test_stop_client_stops_every_app_build_after_a_patch(temp_dir, monkeypatch):
     assert old_proc.terminated is True
     assert new_proc.terminated is True
     assert other_proc.terminated is False
+
+
+def test_show_game_activity_embeds_actual_required_executable_path(monkeypatch):
+    native = DiscordNative(port=9222)
+    captured = {}
+
+    def fake_eval(expression, timeout=10.0):
+        captured["expression"] = expression
+        return {"ok": True, "pid": 40004}
+
+    monkeypatch.setattr(native, "_evaluate_on_client", fake_eval)
+    native.show_game_activity(
+        100,
+        "Test Game",
+        executable_path="Binaries/Win64/TestGame-Win64-Shipping.exe",
+        pid=40004,
+    )
+
+    expr = captured["expression"]
+    assert "Binaries/Win64/TestGame-Win64-Shipping.exe" in expr
+    assert "40004" in expr
+    assert "__DCGL_EXE_PATH__" not in expr
+    assert "__DCGL_PID__" not in expr

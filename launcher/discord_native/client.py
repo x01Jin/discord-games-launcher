@@ -174,12 +174,18 @@ class DiscordNative:
         raise DiscordNativeError(last_error or "Discord did not return a quest list")
 
     def show_game_activity(
-        self, application_id: int | str, name: str
+        self,
+        application_id: int | str,
+        name: str,
+        executable_path: str = "",
+        pid: int | None = None,
     ) -> dict[str, Any]:
         expression = (
             ACTIVITY_EXPRESSION.replace("__DCGL_ACTION__", json.dumps("show"))
             .replace("__DCGL_APP_ID__", json.dumps(str(application_id)))
             .replace("__DCGL_GAME_NAME__", json.dumps(str(name)))
+            .replace("__DCGL_EXE_PATH__", json.dumps(str(executable_path or "")))
+            .replace("__DCGL_PID__", json.dumps(int(pid) if pid else 0))
         )
         return self._activity(expression)
 
@@ -188,6 +194,8 @@ class DiscordNative:
             ACTIVITY_EXPRESSION.replace("__DCGL_ACTION__", json.dumps("clear"))
             .replace("__DCGL_APP_ID__", json.dumps(""))
             .replace("__DCGL_GAME_NAME__", json.dumps(""))
+            .replace("__DCGL_EXE_PATH__", json.dumps(""))
+            .replace("__DCGL_PID__", json.dumps(0))
         )
         self._activity(expression)
 

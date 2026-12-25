@@ -145,8 +145,11 @@ class Bridge:
 
     def sync_catalogue(self) -> dict[str, Any]:
         try:
-            synced, count, skipped = self.game_manager.sync_games(force=True)
-            self._emit({"type": "library_changed"})
+            synced, count, skipped = self.game_manager.sync_games(
+                force=True, check_remote=True
+            )
+            if synced:
+                self._emit({"type": "library_changed"})
             notice = self.game_manager.note_api_version(
                 self.game_manager.api.last_fetch_version
             )
@@ -156,7 +159,7 @@ class Bridge:
                     message += f" ({skipped:,} skipped)"
                 message += notice
             else:
-                message = "Cache is up to date" + notice
+                message = f"Catalogue is up to date ({count:,} games)" + notice
             return {
                 "synced": synced,
                 "count": count,

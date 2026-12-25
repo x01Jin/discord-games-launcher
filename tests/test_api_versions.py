@@ -293,6 +293,48 @@ def test_bridge_sync_error_shape():
     print("  PASSED")
 
 
+def test_etag_conditional_sync_returns_not_modified_without_rewriting_db():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmpdir = Path(tmpdir)
+        db, api = _make_client(tmpdir)
+
+        seen_headers: list[dict[str, str] | None] = []
+
+        resp_200 = MagicMock()
+        resp_200.status_code = 200
+        resp_200.headers = {
+            "etag": 'W/"abc123"',
+            "last-modified": "Fri, 25 Dec 2026 03:32:56 GMT",
+        }
+        resp_200.json.return_value = [_good_game(1), _good_game(2)]
+        resp_200.raise_for_status.return_value = None
+
+        resp_304 = MagicMock()
+        resp_304.status_code = 304
+        resp_304.headers = {}
+
+        responses = [resp_200, resp_304]
+
+        def _get(url, *args, **kwargs):
+            seen_headers.append(kwargs.get("headers"))
+            return responses.pop(0)
+
+        mock_client = MagicMock()
+        mock_client.__enter__ = MagicMock(return_value=mock_client)
+        mock_client.__exit__ = MagicMock(return_value=None)
+        mock_client.get.side_effect = _get
+        mock_class = MagicMock(return_value=mock_client)
+
+        with patch("launcher.api.httpx.Client", mock_class):
+            synced1, count1, skipped1 = api.sync_cache(force=True, check_remote=True)
+            assert (synced1, count1, skipped1) == (True, 2, 0)
+            assert db.get_metadata_value("catalogue_etag") == 'W/"abc123"'
+
+            synced2, count2, skipped2 = api.sync_cache(check_remote=True)
+            assert (synced2, count2, skipped2) == (False, 2, 0)
+            assert seen_headers[1] == {"If-None-Match": 'W/"abc123"'}
+
+
 def run_all_tests():
     print("\n" + "=" * 50)
     print("API VERSION MODULE TESTS")

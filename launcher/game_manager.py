@@ -30,9 +30,11 @@ class GameManager(MaintenanceMixin):
         self.process_mgr = process_manager
         self.logger = logger
 
-    def sync_games(self, force: bool = False) -> tuple:
+    def sync_games(self, force: bool = False, check_remote: bool = False) -> tuple:
         try:
-            was_synced, count, skipped = self.api.sync_cache(force=force)
+            was_synced, count, skipped = self.api.sync_cache(
+                force=force, check_remote=check_remote
+            )
             if was_synced:
                 self.refresh_library_candidates(drop_superseded=False)
             else:

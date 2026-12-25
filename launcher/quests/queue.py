@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import random
 import time
 
 from launcher.discord_native import DiscordNativeError
@@ -199,8 +198,11 @@ class QueueMixin:
             self._watch_posts = 0
             self._watch_seconds = float(resume)
             self._watch_last = now
-            self._watch_next = now + random.uniform(7.0, 9.5)
+            self._watch_next = now + self._rng.video_step_delay()
             self._watch_checked_at = now
+            self._watch_pause_chance = self._rng.video_pause_chance()
+            self._watch_paused_until = 0.0
+            self._watch_pause_count = 0
         self.invalidate()
         self._start_monitor()
         self._log(
@@ -216,6 +218,7 @@ class QueueMixin:
                 return False
             if time.monotonic() < self._play_ready_at:
                 return False
+        self._finish_tail()
         quest_id = self._next_queued("play")
         if quest_id is None:
             return False

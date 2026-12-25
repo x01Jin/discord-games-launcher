@@ -6,7 +6,7 @@ Only the latest release on the `main` branch gets security fixes. Older releases
 
 | Version | Supported |
 | --- | --- |
-| Latest (`3.7.x` / `main`) | Yes |
+| Latest (`4.x` / `main`) | Yes |
 | Older releases | No |
 
 ## Reporting a vulnerability
