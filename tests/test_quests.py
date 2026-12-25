@@ -1697,3 +1697,238 @@ def test_video_quest_simulates_random_unfocused_pause_without_advancing_time(
     service._monitor_tick(t2 + 5.0)
     assert service._watch_paused_until == 0.0
     assert service._watch_seconds == seconds_after_first
+
+
+class PrivacyFakeNative(FakeNative):
+    def __init__(self, *args, activity_sharing: bool | None = True, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.activity_sharing = activity_sharing
+        self.sharing_history: list[bool] = []
+        self.show_calls: list[tuple[int, str, str, bool]] = []
+
+    def get_activity_sharing(self) -> bool | None:
+        return self.activity_sharing
+
+    def set_activity_sharing(self, enabled: bool) -> dict:
+        previous = self.activity_sharing
+        self.activity_sharing = bool(enabled)
+        self.sharing_history.append(bool(enabled))
+        return {"ok": True, "value": self.activity_sharing, "previous": previous}
+
+    def show_game_activity(
+        self,
+        application_id: int,
+        name: str,
+        executable_path: str = "",
+        pid: int | None = None,
+        silent: bool = False,
+    ) -> dict:
+        self.show_calls.append((int(application_id), name, executable_path, bool(silent)))
+        self.games.append((int(application_id), name))
+        return {"ok": True, "silent": bool(silent)}
+
+
+def test_private_dummy_mode_suppresses_activity_through_tail_and_restores(
+    game_manager, cached_game, tmp_path, monkeypatch
+):
+    from launcher.quests.play import _PRIVACY_BREADCRUMB_KEY
+
+    running: set[int] = set()
+    events: list[str] = []
+    native = PrivacyFakeNative(payload=payload(quest("1", app_id="100", target=100)))
+
+    orig_set = native.set_activity_sharing
+
+    def tracked_set(enabled: bool) -> dict:
+        events.append(f"share:{enabled}")
+        return orig_set(enabled)
+
+    native.set_activity_sharing = tracked_set
+
+    monkeypatch.setattr(
+        game_manager,
+        "ensure_game_in_library",
+        lambda gid, **kw: (True, "ok"),
+    )
+    monkeypatch.setattr(
+        game_manager.process_mgr,
+        "is_running",
+        lambda gid: gid in running,
+    )
+    monkeypatch.setattr(
+        game_manager,
+        "start_game",
+        lambda gid: (events.append(f"start:{gid}"), running.add(gid), (True, "ok"))[2],
+    )
+    monkeypatch.setattr(
+        game_manager,
+        "stop_game",
+        lambda gid: (events.append(f"stop:{gid}"), running.discard(gid), (True, "ok"))[2],
+    )
+
+    path = tmp_path / "dummy_private.json"
+    path.write_text(
+        json.dumps(
+            {
+                "quest_method": "dummy",
+                "run_mode": "silent",
+                "play_session_tail_min": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+
+    ok, _ = service.start_quest("1")
+    assert ok is True
+    # Activity sharing must be paused BEFORE the dummy executable starts.
+    assert events == ["share:False", "start:100"]
+    assert native.activity_sharing is False
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == "1"
+
+    # Quest completes -> enters tail; sharing remains paused while dummy is still running.
+    native.payload = payload(quest("1", app_id="100", target=100, progress=100, completed=True))
+    service._monitor_tick(service._beat_next + 0.1)
+    assert service._playing is None
+    assert 100 in running
+    assert native.activity_sharing is False
+
+    # Tail expires -> dummy stops BEFORE Share my activity is restored.
+    service._monitor_tick(service._play_ready_at + 0.5)
+    assert 100 not in running
+    assert native.activity_sharing is True
+    assert events == ["share:False", "start:100", "stop:100", "share:True"]
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == ""
+
+
+def test_private_heartbeat_mode_registers_silently_and_restores_on_stop(
+    game_manager, cached_game, tmp_path
+):
+    from launcher.quests.play import _PRIVACY_BREADCRUMB_KEY
+
+    native = PrivacyFakeNative(payload=payload(quest("1", app_id="100")))
+    path = tmp_path / "hb_private.json"
+    path.write_text(
+        json.dumps(
+            {
+                "quest_method": "heartbeat",
+                "run_mode": "silent",
+                "play_session_tail_min": 0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+
+    ok, message = service.start_quest("1")
+    assert ok is True
+    assert message == "Crediting Test Quest"
+    assert native.activity_sharing is False
+    assert native.show_calls == [(100, "Test Game", "testgame.exe", True)]
+    assert service._rpc.shows == []
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == "1"
+
+    service.stop_quest("1")
+    assert native.game_clears == 1
+    assert native.activity_sharing is True
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == ""
+
+
+def test_private_mode_preserves_already_disabled_activity_sharing(
+    game_manager, cached_game, tmp_path
+):
+    from launcher.quests.play import _PRIVACY_BREADCRUMB_KEY
+
+    native = PrivacyFakeNative(
+        payload=payload(quest("1", app_id="100")),
+        activity_sharing=False,
+    )
+    path = tmp_path / "already_off.json"
+    path.write_text(
+        json.dumps({"run_mode": "silent", "play_session_tail_min": 0}),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+
+    service.start_quest("1")
+    service.stop_quest("1")
+
+    assert native.sharing_history == []
+    assert native.activity_sharing is False
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) in (None, "")
+
+
+def test_crash_recovery_breadcrumb_restores_activity_sharing_on_reconnect(
+    game_manager, cached_game
+):
+    from launcher.quests.play import _PRIVACY_BREADCRUMB_KEY
+
+    game_manager.db.set_metadata_value(_PRIVACY_BREADCRUMB_KEY, "1")
+    native = PrivacyFakeNative(
+        payload=payload(quest("1", app_id="100")),
+        activity_sharing=False,
+    )
+    service = make_service(game_manager, native)
+
+    service.list_quests()
+
+    assert native.activity_sharing is True
+    assert native.sharing_history == [True]
+    assert game_manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == ""
+
+
+def test_toggling_profile_status_mid_run_updates_privacy_live(
+    game_manager, cached_game, tmp_path
+):
+    native = PrivacyFakeNative(payload=payload(quest("1", app_id="100")))
+    path = tmp_path / "live_toggle.json"
+    path.write_text(
+        json.dumps({"run_mode": "silent", "play_session_tail_min": 0}),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+
+    service.start_quest("1")
+    assert native.activity_sharing is False
+    assert native.show_calls[-1][3] is True
+
+    service.update_prefs({"run_mode": "activity"})
+    assert native.activity_sharing is True
+    assert native.show_calls[-1][3] is False
+
+    service.update_prefs({"run_mode": "silent"})
+    assert native.activity_sharing is False
+    assert native.show_calls[-1][3] is True
+
+    service.shutdown()
+    assert native.activity_sharing is True
+
+
+def test_back_to_back_private_queued_quests_do_not_flicker_activity_sharing(
+    game_manager, cached_game, tmp_path
+):
+    native = PrivacyFakeNative(
+        payload=payload(quest("1", app_id="100", target=100), quest("2", app_id="200", target=100))
+    )
+    path = tmp_path / "queue_private.json"
+    path.write_text(
+        json.dumps({"run_mode": "silent", "play_session_tail_min": 0}),
+        encoding="utf-8",
+    )
+    service = make_service(game_manager, native, prefs_path=path)
+
+    service.start_queue(["1", "2"])
+    assert service._playing == "1"
+    assert native.sharing_history == [False]
+
+    # Quest 1 finishes and Quest 2 starts immediately with zero flicker.
+    native.credited["1"] = 100
+    service._monitor_tick(service._beat_next + 0.1)
+    assert service._playing == "2"
+    assert native.sharing_history == [False]
+
+    # Quest 2 finishes -> now Share my activity is restored once.
+    native.credited["2"] = 100
+    service._monitor_tick(service._beat_next + 0.1)
+    assert service._playing is None
+    assert native.sharing_history == [False, True]

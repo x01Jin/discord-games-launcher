@@ -218,10 +218,11 @@ class QueueMixin:
                 return False
             if time.monotonic() < self._play_ready_at:
                 return False
-        self._finish_tail()
         quest_id = self._next_queued("play")
         if quest_id is None:
+            self._finish_tail()
             return False
+        self._finish_tail(restore_privacy=False)
         try:
             ok, message = self.start_quest(quest_id)
         except (DiscordNativeError, OSError, ValueError) as exc:
@@ -232,6 +233,8 @@ class QueueMixin:
                     self._queue.remove(quest_id)
                 self._retry_at.pop(quest_id, None)
             return True
+
+        self._restore_activity_sharing()
 
         now = time.monotonic()
         with self._run_lock:

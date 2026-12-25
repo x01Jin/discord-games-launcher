@@ -85,9 +85,11 @@ export function QuestRunPanel({
         <div className="min-w-0 flex-1">
           <p className="text-[12px] font-medium text-ink">Profile status</p>
           <p className="mt-0.5 text-[12px] leading-[18px] text-subtle">
-            {effectiveSimulator
-              ? "Only used in Direct Discord mode. Game simulator runs are detected by Discord like a normal game, so they follow Discord's own Activity Privacy setting."
-              : "Show on profile displays \"Playing <game>\" while the quest runs. Private earns the same quest time without showing a game on your profile."}
+            {!connected
+              ? "Show on profile displays \"Playing <game>\" normally. To pause Discord's \"Share my activity\" automatically during private quest runs, connect Discord below or toggle Activity Privacy in Discord."
+              : effectiveSimulator
+                ? "Show on profile displays \"Playing <game>\" normally. Private temporarily pauses Discord's \"Share my activity\" setting while the simulated game runs so Discord still counts the quest without showing it on your profile, then restores it automatically."
+                : "Show on profile displays \"Playing <game>\" while the quest runs. Private temporarily pauses Discord's \"Share my activity\" setting while letting Discord detect the game locally for quest credit, then restores it automatically."}
           </p>
         </div>
         <div

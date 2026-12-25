@@ -6,6 +6,7 @@ ACTIVITY_EXPRESSION = r"""
   const gameName = __DCGL_GAME_NAME__;
   const rawExePath = __DCGL_EXE_PATH__;
   const requestedPid = __DCGL_PID__;
+  const silentMode = Boolean(__DCGL_SILENT__);
   try {
     const wc = window.webpackChunkdiscord_app;
     if (!wc) throw new Error("Discord's module registry is not reachable");
@@ -147,21 +148,23 @@ ACTIVITY_EXPRESSION = r"""
       removed: [],
       games: S.getRunningGames(),
     });
-    dispatcher.dispatch({
-      type: "LOCAL_ACTIVITY_UPDATE",
-      socketId: null,
-      pid: game.pid,
-      activity: {
-        application_id: game.id,
-        name: game.name,
-        type: 0,
-        details: null,
-        state: null,
-        timestamps: { start: game.start },
-        icon: game.icon,
-        assets: null,
-      },
-    });
+    if (!silentMode) {
+      dispatcher.dispatch({
+        type: "LOCAL_ACTIVITY_UPDATE",
+        socketId: null,
+        pid: game.pid,
+        activity: {
+          application_id: game.id,
+          name: game.name,
+          type: 0,
+          details: null,
+          state: null,
+          timestamps: { start: game.start },
+          icon: game.icon,
+          assets: null,
+        },
+      });
+    }
     out.ok = true;
     out.pid = game.pid;
     out.running = S.getRunningGames().map((entry) => String(entry.id));
@@ -203,6 +206,67 @@ ACTIVITY_STATE_EXPRESSION = r"""
     return JSON.stringify({ ok: true, shown: null });
   } catch (error) {
     return JSON.stringify({ ok: false, error: String((error && error.message) || error) });
+  }
+})()
+"""
+
+ACTIVITY_PRIVACY_EXPRESSION = r"""
+(async () => {
+  const action = __DCGL_PRIVACY_ACTION__;
+  const desired = Boolean(__DCGL_PRIVACY_VALUE__);
+  const fail = (error) => JSON.stringify({ ok: false, error: String(error) });
+  try {
+    const wc = window.webpackChunkdiscord_app;
+    if (!wc) return fail("Discord's module registry is not reachable");
+    let req;
+    wc.push([[Symbol()], {}, (r) => {
+      const current = Object.keys((req && req.c) || {}).length;
+      const incoming = Object.keys((r && r.c) || {}).length;
+      if (incoming > current) req = r;
+    }]);
+    wc.pop();
+    const factories = (req && req.m) || {};
+
+    let setting = null;
+    for (const id in factories) {
+      let source;
+      try { source = String(factories[id]); } catch (e) { continue; }
+      const match = source.match(/([\w$]+)=\(0,[\w$]+\.[\w$]+\)\("status","showCurrentGame"/);
+      if (!match) continue;
+      const varName = match[1];
+      const escaped = varName.replace(/\$/g, "\\$");
+      const exportMatch = source.match(
+        new RegExp("([\\w$]+):(?:\\(\\)\\s*=>\\s*)?" + escaped + "(?=[,}\\s])")
+      );
+      if (!exportMatch) continue;
+      const mod = req(id);
+      const candidate = mod && mod[exportMatch[1]];
+      if (
+        candidate &&
+        typeof candidate.getSetting === "function" &&
+        typeof candidate.updateSetting === "function"
+      ) {
+        setting = candidate;
+        break;
+      }
+    }
+    if (!setting) {
+      return fail("Discord's showCurrentGame setting was not found");
+    }
+
+    const previous = Boolean(setting.getSetting());
+    if (action === "get") {
+      return JSON.stringify({ ok: true, value: previous, previous: previous });
+    }
+    if (action === "set") {
+      if (previous !== desired) {
+        await setting.updateSetting(desired);
+      }
+      return JSON.stringify({ ok: true, value: desired, previous: previous });
+    }
+    return fail("Unknown privacy action");
+  } catch (error) {
+    return fail((error && error.message) || error);
   }
 })()
 """

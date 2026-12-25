@@ -25,7 +25,164 @@ def _credited_seconds(result: Any) -> int | None:
     return int(value)
 
 
+_PRIVACY_BREADCRUMB_KEY = "suppressed_show_current_game"
+
+
 class PlayMixin:
+    def _read_privacy_breadcrumb(self) -> bool:
+        try:
+            return (
+                self.manager.db.get_metadata_value(_PRIVACY_BREADCRUMB_KEY) == "1"
+            )
+        except Exception:
+            return False
+
+    def _write_privacy_breadcrumb(self, active: bool) -> None:
+        try:
+            self.manager.db.set_metadata_value(
+                _PRIVACY_BREADCRUMB_KEY, "1" if active else ""
+            )
+        except Exception as exc:
+            self._log(
+                "warning",
+                f"Could not save activity privacy recovery marker: {exc}",
+            )
+
+    def _ensure_activity_private(self) -> bool:
+        """Ensure Discord's 'Share my activity' setting is off for a private run.
+
+        Returns True when Discord is confirmed private (either already off or
+        temporarily suppressed by us), False when the privacy API is unavailable
+        or toggling failed.
+        """
+        with self._run_lock:
+            if getattr(self, "_privacy_suppressed", False):
+                return True
+        getter = getattr(self.native, "get_activity_sharing", None)
+        setter = getattr(self.native, "set_activity_sharing", None)
+        if getter is None or setter is None:
+            return False
+        try:
+            current = getter()
+        except (DiscordNativeError, OSError) as exc:
+            self._log(
+                "warning",
+                f"Could not read Discord's 'Share my activity' setting: {exc}",
+            )
+            return False
+        if current is False:
+            return True
+        if current is not True:
+            return False
+        # Persist the recovery breadcrumb before changing Discord's setting so
+        # a crash or power loss restores the user's original toggle next launch.
+        self._write_privacy_breadcrumb(True)
+        try:
+            setter(False)
+        except (DiscordNativeError, OSError) as exc:
+            self._write_privacy_breadcrumb(False)
+            self._log(
+                "warning",
+                f"Could not pause Discord's 'Share my activity' setting: {exc}",
+            )
+            return False
+        with self._run_lock:
+            self._privacy_suppressed = True
+        self._log(
+            "info",
+            "Temporarily paused Discord's 'Share my activity' for private quest run",
+        )
+        return True
+
+    def _restore_activity_sharing(self) -> bool:
+        """Restore Discord's 'Share my activity' setting if we paused it."""
+        with self._run_lock:
+            was_suppressed = getattr(self, "_privacy_suppressed", False)
+        has_breadcrumb = self._read_privacy_breadcrumb()
+        if not was_suppressed and not has_breadcrumb:
+            return False
+        setter = getattr(self.native, "set_activity_sharing", None)
+        if setter is None:
+            with self._run_lock:
+                self._privacy_suppressed = False
+            self._write_privacy_breadcrumb(False)
+            return False
+        try:
+            setter(True)
+        except (DiscordNativeError, OSError) as exc:
+            with self._run_lock:
+                self._privacy_suppressed = False
+            self._log(
+                "warning",
+                f"Could not restore Discord's 'Share my activity' setting yet: {exc}",
+            )
+            return False
+        with self._run_lock:
+            self._privacy_suppressed = False
+        self._write_privacy_breadcrumb(False)
+        self._log("info", "Restored Discord's 'Share my activity' setting")
+        return True
+
+    def repair_suppressed_activity(self) -> bool:
+        """Restore 'Share my activity' after an unclean shutdown if idle."""
+        with self._run_lock:
+            busy = (
+                getattr(self, "_privacy_suppressed", False)
+                or self._playing is not None
+                or getattr(self, "_tail_app", None) is not None
+                or getattr(self, "_tail_activity_shown", False)
+            )
+        if busy:
+            return False
+        if not self._read_privacy_breadcrumb():
+            return False
+        return self._restore_activity_sharing()
+
+    def sync_privacy_mode(self) -> None:
+        """Apply Profile status changes immediately while a quest or tail runs."""
+        mode = self._mode()
+        with self._run_lock:
+            playing = self._playing
+            app_id = self._playing_app
+            game_name = self._playing_name
+            executable = self._playing_exe
+            via = getattr(self, "_playing_via", quest_prefs.QUEST_METHOD_HEARTBEAT)
+            shown = self._activity_shown
+            has_tail = (
+                getattr(self, "_tail_app", None) is not None
+                or getattr(self, "_tail_activity_shown", False)
+            )
+        if playing is None and not has_tail:
+            self._restore_activity_sharing()
+            return
+        if mode == quest_prefs.MODE_SILENT:
+            private_ok = self._ensure_activity_private()
+            if (
+                playing is not None
+                and via == quest_prefs.QUEST_METHOD_HEARTBEAT
+                and app_id is not None
+            ):
+                if private_ok:
+                    shown_now = self._show_game(
+                        app_id, game_name, executable=executable, silent=True
+                    )
+                    with self._run_lock:
+                        self._activity_shown = shown_now
+                elif shown:
+                    self._hide_activity()
+            return
+        self._restore_activity_sharing()
+        if (
+            playing is not None
+            and via == quest_prefs.QUEST_METHOD_HEARTBEAT
+            and app_id is not None
+        ):
+            shown_now = self._show_game(
+                app_id, game_name, executable=executable, silent=False
+            )
+            with self._run_lock:
+                self._activity_shown = shown_now
+
     def _mode(self) -> str:
         try:
             mode = str(self.prefs().get(quest_prefs.RUN_MODE) or "")
@@ -69,7 +226,7 @@ class PlayMixin:
             executables=exec_entries,
         )
 
-    def _finish_tail(self) -> None:
+    def _finish_tail(self, restore_privacy: bool = True) -> None:
         """Close any lingering finished-quest presence or dummy process."""
         with self._run_lock:
             tail_app = getattr(self, "_tail_app", None)
@@ -84,6 +241,8 @@ class PlayMixin:
                 self.manager.stop_game(tail_app)
         elif tail_shown:
             self._clear_activity()
+        if restore_privacy:
+            self._restore_activity_sharing()
 
     def _check_tail(self, now: float) -> None:
         with self._run_lock:
@@ -118,8 +277,11 @@ class PlayMixin:
         app_id: int,
         force_dummy: bool = False,
     ) -> tuple[bool, str]:
+        mode = self._mode()
         # Starting a new play quest ends any lingering tail from an earlier one.
-        self._finish_tail()
+        # Keep activity privacy suppressed across back-to-back private runs so
+        # Discord does not flash the profile status on between queued quests.
+        self._finish_tail(restore_privacy=(mode != quest_prefs.MODE_SILENT))
 
         quest_id = str(quest.get("id"))
         name = str(quest.get("name") or "")
@@ -147,9 +309,12 @@ class PlayMixin:
             ok, lib_msg = self._ensure_quest_in_library(quest, app_id)
             if not ok:
                 return False, lib_msg
+            if mode == quest_prefs.MODE_SILENT:
+                self._ensure_activity_private()
             if not self.manager.process_mgr.is_running(app_id):
                 ok, start_msg = self.manager.start_game(app_id)
                 if not ok:
+                    self._restore_activity_sharing()
                     return False, start_msg
             start_progress = (
                 0 if is_manual else max(0, int(quest.get("progress_seconds") or 0))
@@ -188,10 +353,20 @@ class PlayMixin:
                 quest_id, app_id, executable, task_key=task_key or None
             )
         except (DiscordNativeError, OSError) as exc:
+            self._restore_activity_sharing()
             return False, f"Discord would not credit that quest: {exc}"
         activity = False
-        if self._mode() == quest_prefs.MODE_ACTIVITY:
-            activity = self._show_game(app_id, game_name, executable=executable)
+        visible_activity = False
+        if mode == quest_prefs.MODE_ACTIVITY:
+            activity = self._show_game(
+                app_id, game_name, executable=executable, silent=False
+            )
+            visible_activity = activity
+        else:
+            if self._ensure_activity_private():
+                activity = self._show_game(
+                    app_id, game_name, executable=executable, silent=True
+                )
         with self._run_lock:
             self._playing = quest_id
             self._playing_app = app_id
@@ -219,42 +394,50 @@ class PlayMixin:
             "info",
             (
                 f"Showing the play quest {name!r} as playing with heartbeats"
-                if activity
+                if visible_activity
                 else f"Crediting the play quest {name!r} with heartbeats"
             ),
         )
-        note = self._activity_note(app_id) if activity else ""
+        note = self._activity_note(app_id) if visible_activity else ""
         return (
             True,
-            f"Showing {name} as playing{note}" if activity else f"Crediting {name}",
+            f"Showing {name} as playing{note}"
+            if visible_activity
+            else f"Crediting {name}",
         )
 
     def _show_game(
-        self, app_id: int, display: str, executable: str = ""
+        self,
+        app_id: int,
+        display: str,
+        executable: str = "",
+        silent: bool = False,
     ) -> bool:
         show = getattr(self.native, "show_game_activity", None)
         if show is not None:
             try:
                 sig = inspect.signature(show)
                 params = sig.parameters
-                if "executable_path" in params or any(
+                has_varkw = any(
                     p.kind == inspect.Parameter.VAR_KEYWORD
                     for p in params.values()
-                ):
-                    show(
-                        app_id,
-                        display,
-                        executable_path=executable,
-                        pid=self._rng.windows_pid(),
-                    )
-                else:
-                    show(app_id, display)
+                )
+                kwargs: dict[str, Any] = {}
+                if "executable_path" in params or has_varkw:
+                    kwargs["executable_path"] = executable
+                if "pid" in params or has_varkw:
+                    kwargs["pid"] = self._rng.windows_pid()
+                if "silent" in params or has_varkw:
+                    kwargs["silent"] = silent
+                show(app_id, display, **kwargs)
                 return True
             except (DiscordNativeError, OSError) as exc:
                 self._log(
                     "warning",
                     f"Could not add the game to Discord's running-game store: {exc}",
                 )
+        if silent:
+            return False
         try:
             self._rpc.show(app_id, display)
             return True
@@ -561,3 +744,12 @@ class PlayMixin:
         self.invalidate()
         self._changed()
         self._pump()
+        if tail_seconds <= 0.0:
+            with self._run_lock:
+                still_active = (
+                    self._playing is not None
+                    or getattr(self, "_tail_app", None) is not None
+                    or getattr(self, "_tail_activity_shown", False)
+                )
+            if not still_active:
+                self._restore_activity_sharing()

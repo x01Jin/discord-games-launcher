@@ -28,6 +28,7 @@ from .discovery import (
 from .errors import DiscordNativeError, QuestApiError
 from .renderer import (
     ACTIVITY_EXPRESSION,
+    ACTIVITY_PRIVACY_EXPRESSION,
     ACTIVITY_STATE_EXPRESSION,
     CLAIM_ACTION_EXPRESSION,
     CLAIM_CLICK_EXPRESSION,
@@ -179,6 +180,7 @@ class DiscordNative:
         name: str,
         executable_path: str = "",
         pid: int | None = None,
+        silent: bool = False,
     ) -> dict[str, Any]:
         expression = (
             ACTIVITY_EXPRESSION.replace("__DCGL_ACTION__", json.dumps("show"))
@@ -186,6 +188,7 @@ class DiscordNative:
             .replace("__DCGL_GAME_NAME__", json.dumps(str(name)))
             .replace("__DCGL_EXE_PATH__", json.dumps(str(executable_path or "")))
             .replace("__DCGL_PID__", json.dumps(int(pid) if pid else 0))
+            .replace("__DCGL_SILENT__", json.dumps(bool(silent)))
         )
         return self._activity(expression)
 
@@ -196,8 +199,53 @@ class DiscordNative:
             .replace("__DCGL_GAME_NAME__", json.dumps(""))
             .replace("__DCGL_EXE_PATH__", json.dumps(""))
             .replace("__DCGL_PID__", json.dumps(0))
+            .replace("__DCGL_SILENT__", json.dumps(False))
         )
         self._activity(expression)
+
+    def get_activity_sharing(self) -> bool | None:
+        expression = (
+            ACTIVITY_PRIVACY_EXPRESSION.replace(
+                "__DCGL_PRIVACY_ACTION__", json.dumps("get")
+            ).replace("__DCGL_PRIVACY_VALUE__", json.dumps(False))
+        )
+        try:
+            value = self._evaluate_on_client(expression, timeout=8.0)
+        except (DiscordNativeError, OSError):
+            return None
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return None
+        if not isinstance(value, dict) or not value.get("ok"):
+            return None
+        raw = value.get("value")
+        return bool(raw) if isinstance(raw, bool) else None
+
+    def set_activity_sharing(self, enabled: bool) -> dict[str, Any]:
+        expression = (
+            ACTIVITY_PRIVACY_EXPRESSION.replace(
+                "__DCGL_PRIVACY_ACTION__", json.dumps("set")
+            ).replace("__DCGL_PRIVACY_VALUE__", json.dumps(bool(enabled)))
+        )
+        value = self._evaluate_on_client(expression, timeout=10.0)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError as exc:
+                raise DiscordNativeError(
+                    "Discord returned an unreadable activity privacy answer"
+                ) from exc
+        if not isinstance(value, dict) or not value.get("ok"):
+            raise DiscordNativeError(
+                str(
+                    (value or {}).get("error")
+                    if isinstance(value, dict)
+                    else "Discord refused the activity privacy update"
+                )
+            )
+        return value
 
     def activity_state(self, application_id: int | str) -> dict[str, Any] | None:
         expression = ACTIVITY_STATE_EXPRESSION.replace(

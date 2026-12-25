@@ -89,6 +89,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         self._last_credited: int | None = None
         self._beat_next = 0.0
         self._activity_shown = False
+        self._privacy_suppressed = False
         self._play_ready_at = 0.0
         self._tail_app: int | None = None
         self._tail_via: str | None = None
@@ -374,6 +375,8 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
             self.invalidate()
             status = self.native.status()
             return self._unconnected_listing(status, error=str(exc))
+
+        self.repair_suppressed_activity()
 
         raw_quests = [q for q in payload.get("quests", []) if isinstance(q, dict)]
         app_ids = [
@@ -874,10 +877,13 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         return quest_prefs.load(self.prefs_path)
 
     def update_prefs(self, values: dict[str, Any]) -> dict[str, Any]:
-        return quest_prefs.save(values, self.prefs_path)
+        saved = quest_prefs.save(values, self.prefs_path)
+        if quest_prefs.RUN_MODE in values:
+            self.sync_privacy_mode()
+        return saved
 
     def shutdown(self) -> None:
-        self._finish_tail()
+        self._finish_tail(restore_privacy=False)
         with self._run_lock:
             self._live.clear()
             playing = self._playing
@@ -898,6 +904,7 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
                     )
                 except (DiscordNativeError, OSError) as exc:
                     self._log("warning", f"Could not close the quest session: {exc}")
+        self._restore_activity_sharing()
         self._monitor_stop.set()
         self._monitor_wake.set()
         with self._run_lock:

@@ -656,10 +656,38 @@ def test_show_game_activity_embeds_actual_required_executable_path(monkeypatch):
         "Test Game",
         executable_path="Binaries/Win64/TestGame-Win64-Shipping.exe",
         pid=40004,
+        silent=True,
     )
 
     expr = captured["expression"]
     assert "Binaries/Win64/TestGame-Win64-Shipping.exe" in expr
     assert "40004" in expr
+    assert "const silentMode = Boolean(true);" in expr
     assert "__DCGL_EXE_PATH__" not in expr
     assert "__DCGL_PID__" not in expr
+    assert "__DCGL_SILENT__" not in expr
+
+
+def test_activity_sharing_get_and_set_substitute_expression_tokens(monkeypatch):
+    native = DiscordNative(port=9222)
+    seen: list[str] = []
+
+    def fake_eval(expression, timeout=10.0):
+        seen.append(expression)
+        if 'const action = "get";' in expression:
+            return {"ok": True, "value": True}
+        return {"ok": True, "value": False, "previous": True}
+
+    monkeypatch.setattr(native, "_evaluate_on_client", fake_eval)
+
+    assert native.get_activity_sharing() is True
+    result = native.set_activity_sharing(False)
+    assert result["value"] is False
+    assert result["previous"] is True
+
+    assert len(seen) == 2
+    assert "__DCGL_PRIVACY_ACTION__" not in seen[0]
+    assert "__DCGL_PRIVACY_VALUE__" not in seen[0]
+    assert 'const action = "get";' in seen[0]
+    assert 'const action = "set";' in seen[1]
+    assert "const desired = Boolean(false);" in seen[1]
