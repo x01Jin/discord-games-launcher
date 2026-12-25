@@ -151,8 +151,8 @@ class ProcessManager:
     def _pid_exists(self, pid: int) -> bool:
         try:
             process = psutil.Process(pid)
-            return process.is_running()
-        except psutil.NoSuchProcess:
+            return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
             return False
 
     def get_running_games(self) -> list[int]:

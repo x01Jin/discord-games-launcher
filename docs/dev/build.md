@@ -1,69 +1,59 @@
-# Build and packaging
+# Build and release
 
-Two artifacts: the single-file `dcgl.exe` (PyInstaller, `dcgl.spec`) and the
-dummy-game template (`templates/dist/DummyGame.exe`, built by
-`templates/build_dummy.py`).
+Two binaries are produced: `templates/dist/DummyGame.exe` (built by `templates/build_dummy.py`) and the distributable single-file `dist/dcgl.exe` (built by PyInstaller via `dcgl.spec`).
 
-## dcgl.exe
+## Local build
 
-From the repository root, with the virtual environment active:
+With `uv` and Node.js 22+ installed on Windows:
 
-```cmd
-pyinstaller --clean --noconfirm dcgl.spec
+```powershell
+# 1. Build the React frontend -> frontend-dist/
+cd frontend
+npm ci
+npm run lint
+npm run build
+cd ..
+
+# 2. Set up Python 3.12 environment
+uv venv --python 3.12
+uv pip install -r requirements.txt
+
+# 3. Build DummyGame.exe template -> templates/dist/DummyGame.exe
+uv run --no-project python templates/build_dummy.py
+
+# 4. Build single-file dcgl.exe -> dist/dcgl.exe
+uv run --no-project pyinstaller --clean --noconfirm dcgl.spec
 ```
 
-The result is `dist/dcgl.exe`, one file of about 39 MB. That is the file users
-download. Three inputs must exist first, and the spec stops with the command
-that produces any that is missing:
+`launcher/__init__.py` is the single source of truth for `__version__`. `dcgl.spec` reads it directly to populate the Windows `VSVersionInfo` file/product version metadata.
 
-| Input | Build it with |
-| --- | --- |
-| `frontend-dist/index.html` | `npm run build` in `frontend/` |
-| `templates/dist/DummyGame.exe` | `python templates/build_dummy.py` |
-| `assets/icon.ico` | Generated from `assets/dcgl.png` with Pillow |
+## Single-file vs folder layout
 
-`launcher/__init__.py` holds `__version__`; `main.py` shows it in the startup
-banner and `dcgl.spec` turns it into the Windows version resource, so Explorer
-Properties reports it and one edit covers both.
-
-`console=False` means a frozen build has no stdout: `main.py` catches an early
-exception, writes the log, and shows a message box with the error text.
-
-## Single file or folder
-
-The spec builds a single-file exe by default, unpacking into `%TEMP%` on launch,
-which costs startup time. Measured on this machine, from launch until the page
-answers:
-
-| Layout | Command | Startup |
-| --- | --- | --- |
-| Single file | `pyinstaller --clean --noconfirm dcgl.spec` | 5.1 to 5.6 s |
-| Folder | `set DCGL_ONEFILE=0`, then the same command | 3.5 s |
-
-The folder build lands in `dist/dcgl/dcgl.exe` with its libraries beside it. Use
-it while iterating; ship the single file. Both layouts read the frontend and the
-dummy template from `sys._MEIPASS`.
+- Default (`DCGL_ONEFILE=1`): builds a single self-contained `dist/dcgl.exe` (~39 MB). This is what GitHub Releases ship and what the in-app updater downloads.
+- Folder build (`$env:DCGL_ONEFILE = "0"`): faster startup during local iteration (`dist/dcgl/dcgl.exe`).
 
 ## App icon
 
-The exe embeds `assets/icon.ico`, generated from `assets/dcgl.png` with Pillow
-because PyInstaller cannot use a PNG for an exe icon. A bare .NET-written `.ico`
-is rejected at the "Copying icon" step.
+`dcgl.spec` embeds `assets/icon.ico` (generated from `assets/dcgl.png` with Pillow across sizes 16 to 256). If Windows Explorer caches an old icon after a rebuild, run `ie4uinit.exe -show` or restart Explorer.
 
-If a rebuilt app still shows the old icon, regenerate the `.ico` (sizes 16 to
-256, saved with Pillow), rebuild with `--clean`, and if it persists run
-`ie4uinit.exe -show` or delete `%LOCALAPPDATA%\IconCache.db` and restart Explorer.
-The title bar and taskbar icon come from the exe, so the `.ico` fixes both.
+## Automated CI/CD and releases
 
-## Dummy template
+GitHub Actions handles verification and publishing automatically:
 
-The runtime never compiles executables. It copies a prebuilt template, so
-rebuild it after changing `templates/dummy_game.py`:
+- **`.github/workflows/ci.yml`** (every push to `main` and every PR):
+  - `Backend` (Windows): `ruff`, `pyright`, `pytest`
+  - `Frontend` (Ubuntu): `npm ci`, `npm audit --audit-level=moderate`, `oxlint`, `tsc -b && vite build`
+  - `Windows Package Smoke Build`: builds `DummyGame.exe` and `dcgl.exe`, validates the Windows PE header, writes `SHA256SUMS.txt`, and uploads a 7-day preview artifact.
+- **`.github/workflows/release.yml`** (tag push `v*.*.*` or manual dispatch):
+  - Verifies the git tag matches `__version__` in `launcher/__init__.py`.
+  - Runs all frontend and backend checks.
+  - Builds `DummyGame.exe`, `dcgl.exe`, and `SHA256SUMS.txt`.
+  - Publishes a GitHub Artifact Build Provenance attestation.
+  - Creates or updates the GitHub Release with `dcgl.exe`, `SHA256SUMS.txt`, and generated release notes.
+- **`.github/workflows/codeql.yml`**: runs CodeQL security scanning for Python and JavaScript/TypeScript on push, PR, and weekly schedule.
 
-```cmd
-python templates/build_dummy.py
-```
+To cut a release:
 
-`templates/dist/DummyGame.exe` is what `DummyGenerator` copies and renames per
-game (see [Architecture](./architecture.md)). `DUMMYGAME_EXE` points the
-generator at a custom template.
+1. Update `__version__` in `launcher/__init__.py` and commit to `main`.
+2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Watch the `Release` workflow publish `dcgl.exe` and `SHA256SUMS.txt` automatically.

@@ -6,6 +6,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - python
     groups:
       python-deps:
         patterns:
@@ -17,6 +20,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - javascript
     groups:
       frontend-deps:
         patterns:
@@ -28,6 +34,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - ci
     groups:
       actions:
         patterns:

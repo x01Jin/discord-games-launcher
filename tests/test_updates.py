@@ -282,3 +282,12 @@ def test_bridge_opens_the_release_or_repository(monkeypatch):
     assert release["ok"] is True
     assert repository["ok"] is True
     assert opened == [updates.RELEASES_URL, updates.REPO_URL]
+
+
+def test_download_update_rejects_concurrent_run(tmp_path):
+    assert updates._download_lock.acquire(blocking=False) is True
+    try:
+        with pytest.raises(updates.UpdateError, match="already in progress"):
+            updates.download_update(release={"update_available": True}, target_dir=tmp_path)
+    finally:
+        updates._download_lock.release()

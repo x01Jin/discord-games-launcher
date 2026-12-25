@@ -2,42 +2,42 @@
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit
-- 4 GB of memory (8 GB is comfortable)
+- Windows 10 or 11 (64-bit)
+- 4 GB of RAM (8 GB is comfortable)
 - 500 MB of free disk space
-- Internet at least once, for the game list
-- The Discord desktop app, for the status to appear
+- Internet on first launch to download Discord's game list
+- The Discord desktop app (the browser version cannot detect running games)
 
 ## Download
 
-Get the latest `dcgl.exe` from the [releases page](https://github.com/x01Jin/discord-games-launcher/releases) and put it
-wherever you keep programs. That one file is the whole app; there is no
-installer.
+Get the latest `dcgl.exe` from the [GitHub Releases page](https://github.com/x01Jin/discord-games-launcher/releases).
+
+Put `dcgl.exe` in a normal user folder such as `Downloads` or `Documents\DiscordGamesLauncher`. Avoid `C:\Program Files` so the in-app updater can replace `dcgl.exe` without asking for administrator permission. There is no installer.
 
 ## First launch
 
-Double-click `dcgl.exe`. It creates its storage folder under
-`%LOCALAPPDATA%\discord-games-launcher\` and opens.
+Double-click `dcgl.exe`. It creates its data folder at `%LOCALAPPDATA%\discord-games-launcher\` and downloads Discord's game list (~20,000 games) in the background.
 
-Press **Sync catalogue** in the Catalogue toolbar if the game count is still
-zero. The download is about 20,000 games and takes a few seconds.
+If the Catalogue still looks empty after a few seconds, click **Sync catalogue** in the Catalogue toolbar (or **Load game list** on the Quests page).
 
 ## Updating
 
-Download the newer `dcgl.exe` and replace the old one. Your library and
-settings stay where they are.
+The app checks GitHub Releases on launch and once an hour. When a new version is out:
+
+1. Click the **Update available** badge at the bottom of the sidebar, or open **Settings -> Updates**.
+2. Click **Download & install**.
+3. The app downloads the new `dcgl.exe` over HTTPS, checks its SHA-256 hash against `SHA256SUMS.txt`, swaps the binary cleanly, and restarts on the new version.
+
+Your Library, game database, and settings stay intact. If you prefer updating by hand, download the new `dcgl.exe` from GitHub Releases and replace your old file.
 
 ## Uninstalling
 
-Delete `dcgl.exe`, then remove the storage folder:
+1. If you turned on the optional Discord patch, open **Settings -> Discord connection** and click **Remove patch** first so your Discord shortcuts return to normal.
+2. Delete `dcgl.exe`.
+3. Delete the data folder:
 
 ```cmd
 rmdir /s "%LOCALAPPDATA%\discord-games-launcher"
 ```
 
-That deletes the library, the game list, and the logs. If you enabled the launch
-patch for quests, remove it in Settings first; it lives in your Discord
-shortcuts and startup entry, not in this folder.
-
-Next: [Getting started](./getting-started.md), [Features](./features.md),
-[Troubleshooting](./troubleshooting.md).
+Next: [Getting started](./getting-started.md), [Features](./features.md), [Troubleshooting](./troubleshooting.md).

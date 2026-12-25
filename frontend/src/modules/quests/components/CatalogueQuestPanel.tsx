@@ -38,7 +38,7 @@ const DURATION_OPTIONS = [
   { minutes: 15, label: "15 min" },
   { minutes: 30, label: "30 min" },
   { minutes: 60, label: "60 min" },
-  { minutes: 0, label: "No limit" },
+  { minutes: 0, label: "Until stopped" },
 ] as const;
 
 interface Props {
@@ -104,25 +104,25 @@ export function CatalogueQuestPanel({
 
   const patchAction = running
     ? {
-        label: patched ? "Restart Discord" : "Patch & restart Discord",
+        label: patched ? "Restart Discord" : "Patch Discord (optional)",
         onClick: onConnect,
         busy: connecting,
       }
     : {
-        label: patched ? "Start Discord" : "Patch & run Discord",
+        label: patched ? "Start Discord" : "Patch & open Discord",
         onClick: onStartDiscord,
         busy: starting,
       };
 
   const bannerText = notInstalled
-    ? "Discord is not installed for this user."
+    ? "Discord desktop app was not found on this PC."
     : !running
       ? patched
-        ? "Launch patch is on. Start Discord for automatic quest detection, or run games below."
-        : "Discord is closed. You can still launch a quest dummy exe below, or patch and start Discord."
+        ? "Discord patch is ready. Start Discord to load quests automatically, or run any game below."
+        : "Discord is closed. Open Discord, accept your quest, and run the game below."
       : patched
-        ? "Launch patch is on. Restart Discord once for automatic quest detection, or run games below."
-        : "Discord is running without the launch patch. Using Dummy exe mode: pick any quest game below, accept the quest in Discord, and the dummy exe runs at its expected path.";
+        ? "Discord patch is ready. Restart Discord once to load quests automatically, or run any game below."
+        : "Using Game simulator mode (no Discord patch needed). Want automatic quest lists and video quests?";
 
   const filtered = debounced.trim().length > 0;
   const rows = useMemo(() => {
@@ -182,7 +182,7 @@ export function CatalogueQuestPanel({
                   size="sm"
                   variant="secondary"
                   onClick={onOpenDiscordQuests}
-                  title="Open Discord's Quests page to accept or claim rewards"
+                  title="Open Discord's Quests page to accept quests or claim rewards"
                 >
                   Open Discord Quests
                 </Button>
@@ -192,6 +192,7 @@ export function CatalogueQuestPanel({
                   busy={patchAction.busy}
                   icon={<PlayIcon size={10} />}
                   onClick={patchAction.onClick}
+                  title="Optional: enables automatic quest reading, video quests, and in-app claiming"
                 >
                   {patchAction.label}
                 </Button>
@@ -204,13 +205,34 @@ export function CatalogueQuestPanel({
                 busy={disabling}
                 icon={<TrashIcon size={11} />}
                 onClick={onDisableSilent}
-                title="Remove the Discord launch patch"
+                title="Remove the Discord patch and restore original shortcuts"
               >
                 Remove patch
               </Button>
             ) : null}
           </div>
         </div>
+
+        <ol className="mt-2.5 grid grid-cols-3 gap-2 rounded-[6px] border border-line/80 bg-base/45 px-3 py-2 text-[11px] leading-[16px] text-subtle">
+          <li>
+            <span className="font-semibold text-ink">1. Accept in Discord</span>
+            <span className="block">
+              Open Discord Quests and click Accept on the game quest.
+            </span>
+          </li>
+          <li>
+            <span className="font-semibold text-ink">2. Pick game &amp; time</span>
+            <span className="block">
+              Search the quest&apos;s game below (most quests need 15 min).
+            </span>
+          </li>
+          <li>
+            <span className="font-semibold text-ink">3. Click Run quest</span>
+            <span className="block">
+              Adds the game to Library and simulates it so Discord counts time.
+            </span>
+          </li>
+        </ol>
 
         {error && !notInstalled ? (
           <div className="mt-2 flex items-start gap-2 rounded-[5px] border border-line-strong bg-base/50 px-2.5 py-1.5 text-[12px] text-muted">
@@ -226,10 +248,10 @@ export function CatalogueQuestPanel({
         <div className="border-b border-line bg-base/40">
           <div className="flex items-center justify-between px-5 pt-2.5 pb-1">
             <span className="text-[11px] font-bold uppercase tracking-[0.02em] text-subtle">
-              Active dummy quest runs
+              Currently running
             </span>
             <span className="text-[11px] text-subtle">
-              Running at the expected executable path
+              Discord detects the game within ~15 seconds
             </span>
           </div>
           {activeQuests.map((quest) => {
@@ -255,10 +277,10 @@ export function CatalogueQuestPanel({
                     ) : (
                       <Chip tone="accent">Queued</Chip>
                     )}
-                    <Chip>Dummy exe</Chip>
+                    <Chip>Game simulator</Chip>
                   </div>
-                  <p className="truncate-1 text-[12px] text-subtle">
-                    {quest.process_name ?? "Dummy process"}
+                  <p className="truncate-1 font-mono text-[11px] text-subtle">
+                    {quest.process_name ?? "Simulated process"}
                   </p>
                   {isRunning ? (
                     quest.target_seconds > 0 ? (
@@ -279,7 +301,7 @@ export function CatalogueQuestPanel({
                     ) : (
                       <p className="mt-1 text-[11px] tabular-nums text-subtle">
                         Elapsed {formatDuration(quest.progress_seconds)} · runs
-                        until stopped
+                        until you press Stop
                       </p>
                     )
                   ) : null}
@@ -304,33 +326,36 @@ export function CatalogueQuestPanel({
           <SearchField
             value={search}
             onChange={setSearch}
-            placeholder="Search a quest game or executable from the catalogue"
+            placeholder="Search a game by name or .exe file"
           />
         </div>
-        <div
-          role="group"
-          aria-label="Quest run duration"
-          className="flex shrink-0 items-center overflow-hidden rounded-[4px] border border-line-strong"
-        >
-          {DURATION_OPTIONS.map((option) => {
-            const active = minutes === option.minutes;
-            return (
-              <button
-                key={option.minutes}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setMinutes(option.minutes)}
-                className={
-                  "h-7 px-2.5 text-[12px] transition-colors " +
-                  (active
-                    ? "bg-active text-ink"
-                    : "text-muted hover:bg-hover hover:text-ink")
-                }
-              >
-                {option.label}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-subtle">Run for:</span>
+          <div
+            role="group"
+            aria-label="Quest run duration"
+            className="flex shrink-0 items-center overflow-hidden rounded-[4px] border border-line-strong"
+          >
+            {DURATION_OPTIONS.map((option) => {
+              const active = minutes === option.minutes;
+              return (
+                <button
+                  key={option.minutes}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMinutes(option.minutes)}
+                  className={
+                    "h-7 px-2.5 text-[12px] transition-colors " +
+                    (active
+                      ? "bg-active text-ink"
+                      : "text-muted hover:bg-hover hover:text-ink")
+                  }
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -345,13 +370,13 @@ export function CatalogueQuestPanel({
           <EmptyState
             title={
               filtered
-                ? "No catalogue games match that search"
-                : "The game catalogue is empty"
+                ? "No games match that search"
+                : "Game list is not loaded yet"
             }
             description={
               filtered
-                ? "Try a different game title or executable name."
-                : "Sync Discord's detectable game catalogue so you can run any quest game via its dummy exe."
+                ? "Try a shorter name or the game's .exe filename."
+                : "Load Discord's game list once so you can pick any quest game here."
             }
             action={
               filtered ? (
@@ -363,7 +388,7 @@ export function CatalogueQuestPanel({
                   busy={syncCatalogue.isPending}
                   onClick={() => syncCatalogue.mutate()}
                 >
-                  Sync catalogue
+                  Load game list
                 </Button>
               )
             }
@@ -372,9 +397,8 @@ export function CatalogueQuestPanel({
           <>
             {!filtered && libraryGames.length > 0 ? (
               <p className="border-b border-line/60 px-5 py-1.5 text-[11px] text-subtle">
-                Showing your Library games first, followed by the Catalogue.
-                Running any game adds it to your Library and launches its dummy
-                exe.
+                Your Library games appear first. Clicking Run quest adds any new
+                game to your Library automatically.
               </p>
             ) : null}
             {rows.map((game) => {
@@ -430,7 +454,7 @@ export function CatalogueQuestPanel({
                         busy={startingGameId === game.id}
                         icon={<PlayIcon size={11} />}
                         onClick={() => onStartCatalogueQuest(game.id, minutes)}
-                        title="Add to Library and run the dummy executable at its expected path"
+                        title="Adds this game to your Library and runs the simulated exe at its expected path"
                       >
                         {isQueued ? "Queued" : "Run quest"}
                       </Button>

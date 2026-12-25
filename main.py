@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 project_root = Path(__file__).parent
@@ -260,15 +261,40 @@ def main():
         if window is None:
             raise RuntimeError("Failed to create application window")
 
+        closing = threading.Event()
+
         def _push(event: dict) -> None:
+            if closing.is_set():
+                return
             payload = json.dumps(event, separators=(",", ":"))
-            window.evaluate_js(
-                f"window.dispatchEvent(new CustomEvent('dcgl',{{detail:{payload}}}))"
-            )
+            try:
+                window.evaluate_js(
+                    f"window.dispatchEvent(new CustomEvent('dcgl',{{detail:{payload}}}))"
+                )
+            except Exception:
+                pass
+
+        def _bootstrap_catalogue() -> None:
+            try:
+                stats = game_manager.get_cache_stats()
+                if stats.get("cached_games", 0) > 0:
+                    return
+                synced, count, _skipped = game_manager.sync_games(force=False)
+                if synced and count > 0:
+                    _push({"type": "library_changed"})
+            except Exception as exc:
+                if logger:
+                    logger.warning(f"Initial catalogue sync skipped: {exc}")
 
         bridge.push = _push
         bridge.on_restart_requested = window.destroy
+        window.events.closing += lambda *a: closing.set()
         window.events.shown += lambda *a: _apply_native_frame_style(window)
+        threading.Thread(
+            target=_bootstrap_catalogue,
+            name="dcgl-initial-sync",
+            daemon=True,
+        ).start()
 
         print("Ready!")
         webview.start(debug=bool(os.environ.get("DCGL_DEBUG")))

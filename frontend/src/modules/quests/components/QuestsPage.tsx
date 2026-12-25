@@ -130,7 +130,7 @@ export function QuestsPage() {
         .filter(Boolean)
         .join(" · ")
     : [
-        "Dummy exe mode",
+        "Game simulator mode",
         counts.running ? counts.running + " running" : null,
         queueIds.length ? queueIds.length + " queued" : null,
       ]
@@ -152,11 +152,13 @@ export function QuestsPage() {
             <button
               type="button"
               onClick={() => setPage("settings")}
-              title="Change quest runner mode in Settings"
+              title="Switch between Game simulator and Direct Discord mode in Settings"
               className="rounded-[4px] transition-opacity hover:opacity-85"
             >
               <Chip tone={effectiveMethod === "dummy" ? "accent" : "neutral"}>
-                {effectiveMethod === "dummy" ? "Dummy exe mode" : "Patched mode"}
+                {effectiveMethod === "dummy"
+                  ? "Game simulator"
+                  : "Direct Discord"}
               </Chip>
             </button>
             {typeof data?.orbs === "number" ? (

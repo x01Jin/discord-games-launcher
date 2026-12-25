@@ -890,6 +890,12 @@ class QuestService(MonitorMixin, PlayMixin, WatchMixin, QueueMixin):
         self._monitor_stop.set()
         self._monitor_wake.set()
         with self._run_lock:
+            monitor_thread = self._monitor_thread
+            self._monitor_thread = None
+        if monitor_thread is not None and monitor_thread.is_alive():
+            if monitor_thread is not threading.current_thread():
+                monitor_thread.join(timeout=2.0)
+        with self._run_lock:
             self._playing = None
             self._playing_app = None
             self._playing_exe = ""

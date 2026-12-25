@@ -6,6 +6,7 @@ import { LauncherRow, Panel, Row } from "./SettingsPrimitives";
 import { UpdatesPanel } from "./UpdatesPanel";
 import { Button, StatusDot } from "../../../shared/components/primitives";
 import {
+  ChevronDownIcon,
   RefreshIcon,
   TrashIcon,
   WrenchIcon,
@@ -59,6 +60,7 @@ export function SettingsPage() {
   const prefs = prefsQuery.data ?? quests.data?.prefs;
   const connected = Boolean(quests.data?.connected);
   const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [showLaunchers, setShowLaunchers] = useState(false);
   const [tailDraft, setTailDraft] = useState<string | null>(null);
 
   const commitTail = () => {
@@ -80,28 +82,28 @@ export function SettingsPage() {
       ? "Not installed"
       : status
         ? `${status.channel ?? "Discord"} ${status.version ?? ""}`.trim()
-        : "Checking…";
+        : "Checking...";
 
-  const endpointLine = !status
-    ? "Checking…"
+  const connectionLine = !status
+    ? "Checking..."
     : status.connected
-      ? `Port ${status.debug_port}`
+      ? `Connected (local port ${status.debug_port})`
       : status.running
-        ? "Running without it (Dummy exe mode active)"
+        ? "Open without patch (using Game simulator mode)"
         : "Discord is closed";
 
   const stateTone = allPatched ? "success" : patched === 0 ? "neutral" : "warning";
   const stateLabel = allPatched
-    ? `On for ${patched} of ${total} launch entries`
+    ? `Patch on (${patched} of ${total} Discord shortcuts)`
     : patched === 0
-      ? "Off. Discord starts normally."
-      : `On for ${patched} of ${total} launch entries`;
+      ? "Patch off. Discord starts normally."
+      : `Partially on (${patched} of ${total} Discord shortcuts)`;
 
   return (
     <section aria-label="Settings" className="flex h-full min-h-0 flex-col">
       <PageHeader
         title="Settings"
-        subtitle="Quest runner mode, app updates, and the Discord launch patch."
+        subtitle="Quest mode, app updates, and the optional Discord connection."
         actions={
           <Button
             size="sm"
@@ -117,14 +119,6 @@ export function SettingsPage() {
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[880px] flex-col gap-3 px-5 py-5">
-          <Panel
-            title="Discord client"
-            description="Patching opens a local loopback endpoint so quests can be read automatically. Without the patch, quests still run through Dummy exe mode."
-          >
-            <Row label="Client">{clientLine}</Row>
-            <Row label="Endpoint">{endpointLine}</Row>
-          </Panel>
-
           <QuestRunPanel
             prefs={prefs}
             connected={connected}
@@ -145,17 +139,8 @@ export function SettingsPage() {
           />
 
           <Panel
-            title="Launch patch"
-            description={
-              <>
-                Adds{" "}
-                <code className="font-mono text-[11px] text-muted">
-                  --remote-debugging-port={state?.port ?? 9223}
-                </code>{" "}
-                to every entry Windows starts Discord from. The endpoint is
-                loopback only and takes effect on the next start.
-              </>
-            }
+            title="Discord connection (optional)"
+            description="Only needed if you want automatic quest lists, background video quests, and Direct Discord mode. Adds a local-only launch flag to your Discord shortcuts and can be undone in one click."
             actions={
               <>
                 {patched > 0 ? (
@@ -164,7 +149,7 @@ export function SettingsPage() {
                     variant="secondary"
                     icon={<TrashIcon size={12} />}
                     onClick={() => setConfirmRemoval(true)}
-                    title="Restore every Discord launch entry"
+                    title="Restore every Discord shortcut to its original state"
                   >
                     Remove patch
                   </Button>
@@ -177,15 +162,36 @@ export function SettingsPage() {
                     busy={enable.isPending}
                     onClick={() => enable.mutate()}
                   >
-                    Turn on
+                    Turn on patch
                   </Button>
                 ) : null}
               </>
             }
           >
-            <div className="flex items-center gap-2 rounded-[6px] border border-line bg-base/40 px-3 py-2">
-              <StatusDot tone={stateTone} />
-              <span className="text-[12px] text-muted">{stateLabel}</span>
+            <Row label="Discord app">{clientLine}</Row>
+            <Row label="Status">{connectionLine}</Row>
+
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[6px] border border-line bg-base/40 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <StatusDot tone={stateTone} />
+                <span className="text-[12px] text-muted">{stateLabel}</span>
+              </div>
+              {launchers.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowLaunchers((open) => !open)}
+                  aria-expanded={showLaunchers}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-subtle transition-colors hover:text-ink"
+                >
+                  {showLaunchers ? "Hide details" : "Show details"}
+                  <ChevronDownIcon
+                    size={11}
+                    className={
+                      "transition-transform " + (showLaunchers ? "rotate-180" : "")
+                    }
+                  />
+                </button>
+              ) : null}
             </div>
 
             {state?.error ? (
@@ -194,26 +200,37 @@ export function SettingsPage() {
               </p>
             ) : null}
 
-            {launchers.length > 0 ? (
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {launchers.map((launcher) => (
-                  <LauncherRow
-                    key={launcher.kind + launcher.location}
-                    launcher={launcher}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-[12px] leading-[18px] text-subtle">
-                No Discord shortcut, startup entry or Run value was found.
-              </p>
-            )}
+            {showLaunchers ? (
+              launchers.length > 0 ? (
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-[11px] text-subtle">
+                    Flag added:{" "}
+                    <code className="font-mono text-muted">
+                      --remote-debugging-port={state?.port ?? 9223}
+                    </code>{" "}
+                    (local loopback only, never exposed on the network).
+                  </p>
+                  <ul className="flex flex-col gap-1.5">
+                    {launchers.map((launcher) => (
+                      <LauncherRow
+                        key={launcher.kind + launcher.location}
+                        launcher={launcher}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="mt-2 text-[12px] leading-[18px] text-subtle">
+                  No Discord shortcut or Windows startup entry was found.
+                </p>
+              )
+            ) : null}
 
             <p className="mt-2.5 text-[12px] leading-[18px] text-subtle">
-              Removing the patch restores the previous command lines.{" "}
+              Removing the patch restores your original Discord shortcuts.{" "}
               {status?.running
-                ? "Discord restarts without the endpoint, so the removal takes effect right away."
-                : "Discord starts normally on its next launch."}
+                ? "Discord restarts cleanly without it, and quests fall back to Game simulator mode."
+                : "Discord starts normally next time you open it."}
             </p>
           </Panel>
         </div>
@@ -221,19 +238,19 @@ export function SettingsPage() {
 
       <Dialog
         open={confirmRemoval}
-        title="Remove the launch patch?"
+        title="Remove the Discord patch?"
         danger
         onClose={() => setConfirmRemoval(false)}
         description={
           <>
             {patched === 1
-              ? "One launch entry goes back"
-              : `${patched} launch entries go back`}{" "}
-            to the previous command line.
+              ? "One Discord shortcut goes back"
+              : `${patched} Discord shortcuts go back`}{" "}
+            to normal.
             <br />
             {status?.running
-              ? "Discord restarts now without the endpoint. Quests fall back to Dummy exe mode until you turn the patch back on."
-              : "Discord starts normally again. Quests fall back to Dummy exe mode until you turn the patch back on."}
+              ? "Discord restarts now without the patch. Quests will still work in Game simulator mode."
+              : "Discord starts normally next time. Quests will still work in Game simulator mode."}
           </>
         }
         footer={

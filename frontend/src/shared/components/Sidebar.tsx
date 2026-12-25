@@ -118,11 +118,11 @@ export function Sidebar() {
       <div className="shrink-0 border-t border-line px-3 py-2.5">
         <div className="flex items-center gap-2 text-[12px] text-subtle">
           <DiscordIcon size={14} />
-          <span className="flex-1 truncate">Discord client</span>
+          <span className="flex-1 truncate">Discord</span>
           {stats.data && stats.data.running_processes > 0 ? (
             <span
               className="tabular-nums text-muted"
-              title="Dummy processes running for quests"
+              title="Simulated games currently running"
             >
               {stats.data.running_processes} running
             </span>
@@ -173,20 +173,25 @@ function ClientState() {
   const tone = status?.connected
     ? "success"
     : status?.running
-      ? "warning"
+      ? "neutral"
       : "neutral";
   const label = status?.connected
-    ? "Connected" + (status.debug_port ? " · " + status.debug_port : "")
+    ? "Connected to Discord"
     : status?.running
-      ? "Running, no endpoint"
+      ? "Open · Simulator mode"
       : status?.installed === false
         ? "Not installed"
-        : "Not running";
+        : "Discord is closed";
+  const hint = status?.connected
+    ? "Connected to Discord on local port " + (status.debug_port ?? "")
+    : status?.running
+      ? "Discord is open without the optional patch. Quests use Game simulator mode."
+      : status?.hint;
 
   return (
     <div className="mt-1 flex items-center gap-2 text-[12px] text-subtle">
       <StatusDot tone={tone} />
-      <span className="truncate" title={status?.hint}>
+      <span className="truncate" title={hint}>
         {label}
       </span>
     </div>

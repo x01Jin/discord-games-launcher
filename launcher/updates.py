@@ -39,6 +39,7 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _lock = threading.Lock()
 _cache: tuple[float, dict[str, Any]] | None = None
 _state_lock = threading.Lock()
+_download_lock = threading.Lock()
 _update_state: dict[str, Any] = {
     "stage": "idle",
     "version": None,
@@ -286,6 +287,25 @@ def _expected_sha256(release: dict[str, Any]) -> str | None:
 
 
 def download_update(
+    release: dict[str, Any] | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    target_dir: Path | None = None,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    if not _download_lock.acquire(blocking=False):
+        raise UpdateError("An update download is already in progress.")
+    try:
+        return _download_update_locked(
+            release=release,
+            on_progress=on_progress,
+            target_dir=target_dir,
+            timeout=timeout,
+        )
+    finally:
+        _download_lock.release()
+
+
+def _download_update_locked(
     release: dict[str, Any] | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     target_dir: Path | None = None,

@@ -107,8 +107,8 @@ export function QuestRow({
           </p>
           {quest.state === "running" ? <Chip tone="success">Running</Chip> : null}
           {quest.state === "running" && quest.run_via === "dummy" ? (
-            <Chip title="Running a dummy executable at the expected game path">
-              Dummy exe
+            <Chip title="Running a simulated game window at the path Discord expects">
+              Game simulator
             </Chip>
           ) : null}
           {quest.kind === "play" && quest.in_library ? (

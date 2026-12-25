@@ -104,7 +104,7 @@ export function RunningPage() {
     ]
       .filter(Boolean)
       .join(" · ") ||
-    (connected ? "Nothing is running right now" : "Dummy exe mode · idle");
+    (connected ? "Nothing is running right now" : "Game simulator · idle");
 
   return (
     <section aria-label="Running" className="flex h-full min-h-0 flex-col">
@@ -149,7 +149,7 @@ export function RunningPage() {
           <EmptyState
             icon={<PlayIcon size={22} />}
             title="Nothing is running"
-            description="Start a game from Quests in Dummy exe mode, or patch Discord for automatic quest queues."
+            description="Start a game from Quests in Game simulator mode, or turn on the optional Discord patch in Settings."
             action={<Button onClick={() => setPage("quests")}>Open Quests</Button>}
           />
         )
