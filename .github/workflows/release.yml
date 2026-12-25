@@ -115,23 +115,24 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           IS_PRERELEASE: ${{ inputs.prerelease || false }}
         run: |
-          $exists = $true
-          try {
-            gh release view $env:TAG *> $null
-          } catch {
-            $exists = $false
-          }
+          $ErrorActionPreference = "Continue"
+          gh release view $env:TAG *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
           if ($exists) {
             gh release upload $env:TAG dist/dcgl.exe dist/SHA256SUMS.txt --clobber
           } else {
-            $args = @(
+            $createArgs = @(
               "release", "create", $env:TAG,
               "dist/dcgl.exe", "dist/SHA256SUMS.txt",
               "--title", "Discord Games Launcher $env:VERSION",
               "--generate-notes"
             )
             if ($env:IS_PRERELEASE -eq "true" -or $env:TAG -match '-') {
-              $args += "--prerelease"
+              $createArgs += "--prerelease"
             }
-            gh @args
+            gh @createArgs
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release failed with exit code $LASTEXITCODE"
           }
