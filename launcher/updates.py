@@ -447,6 +447,7 @@ def _download_update_locked(
 
 def _pids_to_wait(target_exe: Path) -> list[int]:
     pids = [os.getpid()]
+    target_norm = os.path.normcase(str(target_exe.resolve()))
     try:
         parent_pid = os.getppid()
         if parent_pid and parent_pid not in pids:
@@ -456,17 +457,66 @@ def _pids_to_wait(target_exe: Path) -> list[int]:
                 pids.append(parent_pid)
     except (psutil.Error, OSError, ValueError):
         pass
+    try:
+        for proc in psutil.process_iter(["pid", "exe"]):
+            pid = proc.info.get("pid")
+            exe = proc.info.get("exe")
+            if not pid or not exe or pid in pids:
+                continue
+            if os.path.normcase(str(Path(exe).resolve())) == target_norm:
+                pids.append(int(pid))
+    except (psutil.Error, OSError, ValueError):
+        pass
     return pids
+
+
+def _clean_spawn_env() -> dict[str, str]:
+    """Return an environment stripped of PyInstaller onefile temp paths."""
+    env = os.environ.copy()
+    for key in (
+        "_MEIPASS2",
+        "TCL_LIBRARY",
+        "TK_LIBRARY",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        env.pop(key, None)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass and "PATH" in env:
+        mei_norm = os.path.normcase(str(Path(meipass).resolve()))
+        parts = [
+            part
+            for part in env["PATH"].split(os.pathsep)
+            if part and os.path.normcase(part.rstrip("\\/")) != mei_norm
+        ]
+        env["PATH"] = os.pathsep.join(parts)
+    return env
 
 
 _SWAP_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 $target = $env:DCGL_UPDATE_TARGET
 $staged = $env:DCGL_UPDATE_STAGED
+$logFile = $env:DCGL_UPDATE_LOG
+$skipLaunch = ($env:DCGL_UPDATE_SKIP_LAUNCH -eq '1')
 $backup = $target + '.old'
 $waitPids = ($env:DCGL_UPDATE_PIDS -split ',') | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ }
 
-$deadline = (Get-Date).AddSeconds(25)
+function Write-UpdateLog([string]$msg) {
+    if (-not $logFile) { return }
+    try {
+        $dir = Split-Path -Parent $logFile
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        Add-Content -LiteralPath $logFile -Value "$ts - $msg" -Encoding utf8
+    } catch { }
+}
+
+Write-UpdateLog "Updater started (target=$target, staged=$staged, pids=$($waitPids -join ','))"
+
+$deadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $deadline) {
     $alive = @()
     foreach ($p in $waitPids) {
@@ -479,6 +529,7 @@ while ((Get-Date) -lt $deadline) {
 }
 
 $swapped = $false
+$lastError = ''
 for ($attempt = 0; $attempt -lt 40; $attempt++) {
     try {
         if (Test-Path -LiteralPath $backup) {
@@ -492,18 +543,40 @@ for ($attempt = 0; $attempt -lt 40; $attempt++) {
             $swapped = $true
             break
         } catch {
+            $lastError = $_.Exception.Message
             if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $target)) {
                 Move-Item -LiteralPath $backup -Destination $target -Force -ErrorAction SilentlyContinue
             }
             throw
         }
     } catch {
+        $lastError = $_.Exception.Message
         Start-Sleep -Milliseconds 250
     }
 }
 
 if ($swapped) {
-    Start-Process -FilePath $target -WorkingDirectory (Split-Path -Parent $target)
+    Write-UpdateLog "Update swapped successfully"
+    try {
+        if (Test-Path -LiteralPath $backup) {
+            Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+} else {
+    Write-UpdateLog "Update swap failed after retries: $lastError"
+}
+
+foreach ($var in @('DCGL_UPDATE_TARGET','DCGL_UPDATE_STAGED','DCGL_UPDATE_PIDS','DCGL_UPDATE_LOG','DCGL_UPDATE_SKIP_LAUNCH')) {
+    Remove-Item -Path "Env:$var" -ErrorAction SilentlyContinue
+}
+
+if (-not $skipLaunch -and (Test-Path -LiteralPath $target)) {
+    try {
+        Start-Process -FilePath $target -WorkingDirectory (Split-Path -Parent $target)
+        Write-UpdateLog "Relaunched $target"
+    } catch {
+        Write-UpdateLog "Failed to relaunch ${target}: $($_.Exception.Message)"
+    }
 }
 
 try {
@@ -528,6 +601,7 @@ def apply_update(
     current_exe: str | Path | None = None,
     pids: list[int] | None = None,
     spawner: Callable[..., Any] | None = None,
+    log_path: str | Path | None = None,
 ) -> dict[str, Any]:
     staged = Path(staged_path).resolve()
     if not staged.is_file():
@@ -552,16 +626,24 @@ def apply_update(
     script_path.write_text(_SWAP_SCRIPT, encoding="utf-8")
 
     wait_pids = pids if pids is not None else _pids_to_wait(target)
-    env = os.environ.copy()
+    updater_log = (
+        Path(log_path).resolve()
+        if log_path is not None
+        else updates_dir().parent / "logs" / "updater.log"
+    )
+    env = _clean_spawn_env()
     env["DCGL_UPDATE_TARGET"] = str(target)
     env["DCGL_UPDATE_STAGED"] = str(staged)
     env["DCGL_UPDATE_PIDS"] = ",".join(str(p) for p in wait_pids)
+    env["DCGL_UPDATE_LOG"] = str(updater_log)
 
+    # IMPORTANT: Never combine CREATE_NO_WINDOW with DETACHED_PROCESS on Windows;
+    # the two flags are mutually exclusive and cause powershell.exe to exit
+    # immediately without executing the script.
     flags = 0
     if os.name == "nt":
         flags = (
             getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         )
 
@@ -591,6 +673,7 @@ def apply_update(
         "message": "Installing update and restarting...",
         "target": str(target),
         "staged": str(staged),
+        "script": str(script_path),
     }
 
 
@@ -620,4 +703,15 @@ def cleanup_old_binary(
                     removed += 1
                 except OSError:
                     pass
+
+    cutoff = time.time() - 300
+    try:
+        for entry in Path(tempfile.gettempdir()).glob("dcgl-update-*.ps1"):
+            try:
+                if entry.is_file() and entry.stat().st_mtime < cutoff:
+                    entry.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
     return removed

@@ -212,12 +212,15 @@ def test_download_update_rejects_non_pe_payload(tmp_path, monkeypatch):
         updates.download_update(release=release, target_dir=tmp_path)
 
 
-def test_apply_update_spawns_swap_script_with_env_vars(tmp_path):
+def test_apply_update_spawns_swap_script_with_env_vars(tmp_path, monkeypatch):
+    import os
+
     current = tmp_path / "dcgl.exe"
     staged = tmp_path / "updates" / "dcgl-9.9.9.exe"
     staged.parent.mkdir(parents=True)
     current.write_bytes(b"MZold")
     staged.write_bytes(b"MZnew")
+    monkeypatch.setenv("_MEIPASS2", "C:\\stale\\_MEI12345")
 
     spawned = []
 
@@ -235,9 +238,53 @@ def test_apply_update_spawns_swap_script_with_env_vars(tmp_path):
     assert kwargs["env"]["DCGL_UPDATE_TARGET"] == str(current.resolve())
     assert kwargs["env"]["DCGL_UPDATE_STAGED"] == str(staged.resolve())
     assert kwargs["env"]["DCGL_UPDATE_PIDS"] == "1234,5678"
+    assert "_MEIPASS2" not in kwargs["env"]
+    if os.name == "nt":
+        # CREATE_NO_WINDOW (0x08000000) and DETACHED_PROCESS (0x00000008) must
+        # never be combined or powershell.exe exits without running the script.
+        assert (kwargs["creationflags"] & 0x00000008) == 0
+        assert (kwargs["creationflags"] & 0x08000000) != 0
     script_file = Path(cmd[-1])
     assert script_file.is_file()
     script_file.unlink(missing_ok=True)
+
+
+def test_apply_update_real_powershell_swaps_binary_and_cleans_script(
+    tmp_path, monkeypatch
+):
+    import os
+    import time
+
+    if os.name != "nt":
+        pytest.skip("Windows-only PowerShell swap test")
+
+    current = tmp_path / "dcgl.exe"
+    staged = tmp_path / "updates" / "dcgl-9.9.9.exe"
+    log_file = tmp_path / "logs" / "updater.log"
+    staged.parent.mkdir(parents=True)
+    current.write_bytes(b"MZold-version")
+    staged.write_bytes(b"MZnew-version")
+    monkeypatch.setenv("DCGL_UPDATE_SKIP_LAUNCH", "1")
+
+    result = updates.apply_update(
+        staged,
+        current_exe=current,
+        pids=[],
+        log_path=log_file,
+    )
+    script_file = Path(result["script"])
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if current.read_bytes() == b"MZnew-version" and not script_file.exists():
+            break
+        time.sleep(0.1)
+
+    assert current.read_bytes() == b"MZnew-version"
+    assert not staged.exists()
+    assert not script_file.exists()
+    assert log_file.is_file()
+    assert "Update swapped successfully" in log_file.read_text(encoding="utf-8")
 
 
 def test_cleanup_old_binary_removes_backup_and_staged_files(tmp_path):
